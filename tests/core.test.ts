@@ -19,7 +19,13 @@ import {
     saveState,
     saveUserConfig,
 } from '../src/state.js';
-import { getFolderName, sanitizeFilename, scanCompletedIds } from '../src/storage.js';
+import {
+    getFolderName,
+    getPageImages,
+    getPageImagesSync,
+    sanitizeFilename,
+    scanCompletedIds,
+} from '../src/storage.js';
 import { BatchLogBuffer, ResizeAwareProgress } from '../src/ui.js';
 
 // Valid 1x1 transparent lossless WebP (26 bytes)
@@ -201,6 +207,19 @@ describe('Storage sanitization and fast-skip scan', () => {
         assert.deepEqual([...scanCompletedIds(dir, ['pdf'], true)], [300]);
         assert.deepEqual([...scanCompletedIds(dir, ['cbz'], true)], [300]);
         assert.deepEqual([...scanCompletedIds(dir, ['pdf', 'cbz'], true)], [300]);
+    });
+
+    it('sorts non-zero-padded page filenames in natural numeric order', async () => {
+        const dir = await makeTmpDir();
+        await fs.writeFile(path.join(dir, '10.jpg'), 'p10');
+        await fs.writeFile(path.join(dir, '2.jpg'), 'p2');
+        await fs.writeFile(path.join(dir, '1.jpg'), 'p1');
+        await fs.writeFile(path.join(dir, 'cover.jpg'), 'cover');
+
+        const syncNames = getPageImagesSync(dir).map((p) => path.basename(p));
+        const asyncNames = (await getPageImages(dir)).map((p) => path.basename(p));
+        assert.deepEqual(syncNames, ['1.jpg', '2.jpg', '10.jpg']);
+        assert.deepEqual(asyncNames, ['1.jpg', '2.jpg', '10.jpg']);
     });
 });
 

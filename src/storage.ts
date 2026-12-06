@@ -57,6 +57,13 @@ export async function saveInfoJson(galleryDir: string, data: GalleryInfoJson): P
     await fs.rename(tmpPath, targetPath);
 }
 
+export function compareFilenames(a: string, b: string): number {
+    return path.basename(a).localeCompare(path.basename(b), undefined, {
+        numeric: true,
+        sensitivity: 'base',
+    });
+}
+
 export function getPageImagesSync(galleryDir: string): string[] {
     if (!fsSync.existsSync(galleryDir)) {
         return [];
@@ -70,7 +77,7 @@ export function getPageImagesSync(galleryDir: string): string[] {
             return IMAGE_EXTS.has(ext) && stem !== 'cover';
         })
         .map((entry) => path.join(galleryDir, entry.name))
-        .sort((a, b) => path.basename(a).localeCompare(path.basename(b)));
+        .sort(compareFilenames);
 }
 
 export async function getPageImages(galleryDir: string): Promise<string[]> {
@@ -84,7 +91,7 @@ export async function getPageImages(galleryDir: string): Promise<string[]> {
                 return IMAGE_EXTS.has(ext) && stem !== 'cover';
             })
             .map((entry) => path.join(galleryDir, entry.name))
-            .sort((a, b) => path.basename(a).localeCompare(path.basename(b)));
+            .sort(compareFilenames);
     } catch {
         return [];
     }

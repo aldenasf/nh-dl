@@ -2,6 +2,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { unzipSync } from 'fflate';
 import {
+    compareFilenames,
     extractIdFromName,
     getCbzPath,
     getPageImagesSync,
@@ -92,7 +93,7 @@ function findPdfFile(galleryDir: string): string | null {
             .readdirSync(galleryDir, { withFileTypes: true })
             .filter((d) => d.isFile() && path.extname(d.name).toLowerCase() === '.pdf')
             .map((d) => path.join(galleryDir, d.name))
-            .sort((a, b) => path.basename(a).localeCompare(path.basename(b)));
+            .sort(compareFilenames);
 
         for (const file of files) {
             if (fsSync.statSync(file).size > 0) return file;
@@ -118,7 +119,7 @@ function findCbzFile(galleryDir: string): string | null {
             .readdirSync(galleryDir, { withFileTypes: true })
             .filter((d) => d.isFile() && path.extname(d.name).toLowerCase() === '.cbz')
             .map((d) => path.join(galleryDir, d.name))
-            .sort((a, b) => path.basename(a).localeCompare(path.basename(b)));
+            .sort(compareFilenames);
 
         for (const file of files) {
             if (fsSync.statSync(file).size > 0) return file;

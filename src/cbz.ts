@@ -2,6 +2,7 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { zipSync } from 'fflate';
+import { compareFilenames } from './storage.js';
 import type { GalleryInfoJson } from './types.js';
 
 function escapeXml(value: string): string {
@@ -48,9 +49,7 @@ export async function buildCbzFromImages(
         throw new Error('No images provided for CBZ generation.');
     }
 
-    const sortedPaths = [...imagePaths].sort((a, b) =>
-        path.basename(a).localeCompare(path.basename(b)),
-    );
+    const sortedPaths = [...imagePaths].sort(compareFilenames);
     const tmpPath = `${cbzPath}.tmp`;
 
     try {

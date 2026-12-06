@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import decodeWebp, { init as initWebpDecoder } from '@jsquash/webp/decode.js';
 import { encode as encodePng } from 'fast-png';
 import { PDFDocument, type PDFImage } from 'pdf-lib';
+import { compareFilenames } from './storage.js';
 import type { PdfEngineChoice } from './types.js';
 
 export const DEFAULT_WASM_PDF_WARNING =
@@ -244,9 +245,7 @@ export async function buildPdfFromImages(
     const resolvedEngine = await resolvePdfEngine(engineChoice);
     const sharpFn = resolvedEngine === 'sharp' ? await tryLoadSharp() : null;
 
-    const sortedPaths = [...imagePaths].sort((a, b) =>
-        path.basename(a).localeCompare(path.basename(b)),
-    );
+    const sortedPaths = [...imagePaths].sort(compareFilenames);
     const tmpPath = `${pdfPath}.tmp`;
 
     try {
