@@ -257,6 +257,16 @@ export class LibraryIndex {
       return null;
     }
 
+    if (
+      typeof info.pages === 'number' &&
+      Number.isInteger(info.pages) &&
+      info.pages > 0 &&
+      pdfFile === null &&
+      pages.length < info.pages
+    ) {
+      return null;
+    }
+
     const dirName = path.basename(galleryDir);
     const gid =
       typeof info.id === 'number' && Number.isInteger(info.id)

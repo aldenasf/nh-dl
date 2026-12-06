@@ -196,7 +196,7 @@ export async function downloadFile(params: {
   });
 }
 
-function truncateTitle(title: string, maxLen = 34): string {
+function truncateTitle(title: string, maxLen = 80): string {
   const clean = title.replace(/\s+/g, ' ').trim();
   if (clean.length <= maxLen) return clean;
   return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
@@ -400,10 +400,6 @@ export async function downloadGallery(
     return { ok: true, message: `Already completed: ${folderName}` };
   }
 
-  if (saveInfo) {
-    await saveInfoJson(galleryDir, meta);
-  }
-
   const coverDest = path.join(galleryDir, coverFilename);
   if (!hasImages || !fsSync.existsSync(coverDest)) {
     const { ok, successPages } = await downloadGalleryPages({
@@ -421,6 +417,10 @@ export async function downloadGallery(
     if (!ok) {
       return { ok: false, message: `Incomplete: ${successPages}/${totalPages} pages downloaded` };
     }
+  }
+
+  if (saveInfo) {
+    await saveInfoJson(galleryDir, meta);
   }
 
   if (outputFormat === 'pdf' || outputFormat === 'both') {

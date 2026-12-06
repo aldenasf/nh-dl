@@ -178,21 +178,27 @@ export async function httpsDownloadToFile(
   destPath: string,
   options: RequestOptions = {},
 ): Promise<{ status: 'ok' | 'not_found' | 'retry'; bytes: number }> {
-  const { headers = {}, timeoutMs = 30000, lookup = defaultLookup, maxRedirects = 3 } = options;
+  const { headers = {}, timeoutMs = 20000, lookup = defaultLookup, maxRedirects = 3 } = options;
   const tmpPath = `${destPath}.tmp`;
 
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (result: { status: 'ok' | 'not_found' | 'retry'; bytes: number }) => {
-      if (settled) return;
-      settled = true;
-      resolve(result);
-    };
+    let overallTimer: ReturnType<typeof setTimeout> | null = null;
 
     const cleanupTmp = () => {
       if (fsSync.existsSync(tmpPath)) {
         fsSync.rmSync(tmpPath, { force: true });
       }
+    };
+
+    const finish = (result: { status: 'ok' | 'not_found' | 'retry'; bytes: number }) => {
+      if (settled) return;
+      settled = true;
+      if (overallTimer) {
+        clearTimeout(overallTimer);
+        overallTimer = null;
+      }
+      resolve(result);
     };
 
     const req = https.get(
@@ -253,9 +259,19 @@ export async function httpsDownloadToFile(
         };
 
         res.on('error', onErr);
+        res.on('aborted', onErr);
+        res.on('close', () => {
+          if (!res.complete) onErr();
+        });
         out.on('error', onErr);
       },
     );
+
+    overallTimer = setTimeout(() => {
+      req.destroy();
+      cleanupTmp();
+      finish({ status: 'retry', bytes: 0 });
+    }, timeoutMs);
 
     req.on('timeout', () => {
       req.destroy();

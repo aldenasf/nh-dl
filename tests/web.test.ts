@@ -50,9 +50,15 @@ describe('LibraryIndex and WebReaderState', () => {
 
     await fs.writeFile(path.join(dir, '[999] Flat.pdf'), '%PDF-1.4');
 
+    const incomplete = path.join(dir, '[888] Incomplete');
+    await fs.mkdir(incomplete);
+    await fs.writeFile(path.join(incomplete, 'info.json'), JSON.stringify({ id: 888, pages: 5 }));
+    await fs.writeFile(path.join(incomplete, '001.jpg'), 'page1');
+
     const lib = new LibraryIndex(dir);
     const summaries = lib.listSummaries();
     assert.equal(summaries.length, 3);
+    assert.equal(lib.get('888'), undefined);
     assert.ok(lib.get('101'));
     assert.ok(lib.get('101-2'));
     assert.ok(lib.get('999'));
