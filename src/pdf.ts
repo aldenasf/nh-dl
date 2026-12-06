@@ -49,23 +49,27 @@ export async function tryLoadSharp(): Promise<SharpFn | null> {
         return cachedSharp;
     }
 
+    const req = createRequire(import.meta.url);
+
     try {
-        const sharpPkg = 'sharp';
-        const mod = (await import(sharpPkg)) as { default?: SharpFn };
-        if (typeof mod.default === 'function') {
-            cachedSharp = mod.default;
+        const mod = req('sharp') as SharpFn | { default?: SharpFn };
+        const fn = typeof mod === 'function' ? mod : mod?.default;
+        if (typeof fn === 'function') {
+            cachedSharp = fn;
             return cachedSharp;
         }
     } catch {
         // Try native cache directory next
     }
 
-    const nativeEntry = path.join(getNativeCacheDir(), 'node_modules', 'sharp', 'lib', 'index.js');
-    if (fsSync.existsSync(nativeEntry)) {
+    const nativePkgJson = path.join(getNativeCacheDir(), 'package.json');
+    if (fsSync.existsSync(nativePkgJson)) {
         try {
-            const mod = (await import(pathToFileURL(nativeEntry).href)) as { default?: SharpFn };
-            if (typeof mod.default === 'function') {
-                cachedSharp = mod.default;
+            const nativeReq = createRequire(nativePkgJson);
+            const mod = nativeReq('sharp') as SharpFn | { default?: SharpFn };
+            const fn = typeof mod === 'function' ? mod : mod?.default;
+            if (typeof fn === 'function') {
+                cachedSharp = fn;
                 return cachedSharp;
             }
         } catch {
@@ -123,32 +127,46 @@ export async function setupFastPdf(): Promise<string> {
 
     const { cmd, args } = detectPackageManager();
     const isWin = process.platform === 'win32';
-    const executable = isWin && cmd !== 'bun' ? `${cmd}.cmd` : cmd;
+    const fullArgs =
+        cmd === 'npm'
+            ? [...args, '--include=optional', `--os=${process.platform}`, `--cpu=${process.arch}`]
+            : args;
 
     await new Promise<void>((resolve, reject) => {
-        const child = spawn(executable, args, {
-            cwd: nativeDir,
-            stdio: 'inherit',
-            shell: isWin,
-        });
+        const child = isWin
+            ? spawn('cmd.exe', ['/d', '/s', '/c', `${cmd} ${fullArgs.join(' ')}`], {
+                  cwd: nativeDir,
+                  stdio: 'inherit',
+              })
+            : spawn(cmd, fullArgs, {
+                  cwd: nativeDir,
+                  stdio: 'inherit',
+              });
         child.on('error', reject);
         child.on('exit', (code) => {
             if (code === 0) {
                 resolve();
             } else {
                 reject(
-                    new Error(
-                        `${executable} ${args.join(' ')} exited with code ${code ?? 'unknown'}`,
-                    ),
+                    new Error(`${cmd} ${fullArgs.join(' ')} exited with code ${code ?? 'unknown'}`),
                 );
             }
         });
     });
 
     resetPdfEngineCache();
-    const loaded = await tryLoadSharp();
-    if (!loaded) {
-        throw new Error('sharp installation finished, but the module could not be loaded.');
+    try {
+        const nativeReq = createRequire(pkgPath);
+        const mod = nativeReq('sharp') as SharpFn | { default?: SharpFn };
+        const fn = typeof mod === 'function' ? mod : mod?.default;
+        if (typeof fn !== 'function') {
+            throw new Error('Loaded sharp module did not export a function.');
+        }
+        cachedSharp = fn;
+    } catch (err) {
+        throw new Error(
+            `sharp installation finished, but the module could not be loaded: ${(err as Error).message}`,
+        );
     }
     return nativeDir;
 }
