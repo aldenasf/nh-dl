@@ -1,0 +1,364 @@
+import fsSync from 'node:fs';
+import path from 'node:path';
+import { extractIdFromName, getPageImagesSync, getPdfPath, IMAGE_EXTS } from '../storage.js';
+
+const SAFE_KEY_RE = /[^A-Za-z0-9._-]+/g;
+const PREFIX_ID_RE = /^\[\d+\]\s*/;
+
+function strList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((v) => String(v).trim()).filter(Boolean);
+}
+
+function mtimeIso(filePath: string): string {
+  try {
+    return new Date(fsSync.statSync(filePath).mtimeMs).toISOString();
+  } catch {
+    return new Date().toISOString();
+  }
+}
+
+function fallbackTitle(name: string): string {
+  const stripped = name.replace(PREFIX_ID_RE, '').trim();
+  return stripped || name;
+}
+
+function makeUniqueKey(baseId: number | null, fallbackName: string, usedKeys: Set<string>): string {
+  const base =
+    baseId !== null
+      ? String(baseId)
+      : fallbackName.replace(SAFE_KEY_RE, '-').replace(/^-+|-+$/g, '') || 'gallery';
+
+  let candidate = base;
+  let suffix = 2;
+  while (usedKeys.has(candidate)) {
+    candidate = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  usedKeys.add(candidate);
+  return candidate;
+}
+
+function findCoverFile(
+  galleryDir: string,
+  info: Record<string, unknown>,
+  pages: string[],
+): string | null {
+  if (typeof info.cover === 'string' && info.cover) {
+    const hintPath = path.join(galleryDir, info.cover);
+    const ext = path.extname(hintPath).toLowerCase();
+    try {
+      if (fsSync.statSync(hintPath).isFile() && IMAGE_EXTS.has(ext)) {
+        return hintPath;
+      }
+    } catch {
+      // Fall through to standard cover filenames
+    }
+  }
+
+  for (const ext of ['.jpg', '.jpeg', '.png', '.webp', '.gif']) {
+    const candidate = path.join(galleryDir, `cover${ext}`);
+    try {
+      if (fsSync.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Continue checking
+    }
+  }
+
+  return pages[0] ?? null;
+}
+
+function findPdfFile(galleryDir: string): string | null {
+  const dirName = path.basename(galleryDir);
+  const preferred = getPdfPath(galleryDir, dirName);
+  try {
+    const stat = fsSync.statSync(preferred);
+    if (stat.isFile() && stat.size > 0) return preferred;
+  } catch {
+    // Scan for any non-empty PDF
+  }
+
+  try {
+    const files = fsSync
+      .readdirSync(galleryDir, { withFileTypes: true })
+      .filter((d) => d.isFile() && path.extname(d.name).toLowerCase() === '.pdf')
+      .map((d) => path.join(galleryDir, d.name))
+      .sort((a, b) => path.basename(a).localeCompare(path.basename(b)));
+
+    for (const file of files) {
+      if (fsSync.statSync(file).size > 0) return file;
+    }
+  } catch {
+    // Ignore read error
+  }
+  return null;
+}
+
+export interface GallerySummary {
+  key: string;
+  id: number | null;
+  title: { english: string; japanese: string; pretty: string };
+  display_title: string;
+  artists: string[];
+  parodies: string[];
+  characters: string[];
+  groups: string[];
+  languages: string[];
+  categories: string[];
+  tags: string[];
+  page_count: number;
+  downloaded_at: string;
+  cover_url: string | null;
+  pdf_url: string | null;
+  has_images: boolean;
+  has_pdf: boolean;
+}
+
+export interface GalleryDetail extends GallerySummary {
+  pages: Array<{ num: number; name: string; url: string }>;
+}
+
+export class GalleryEntry {
+  constructor(
+    public readonly key: string,
+    public readonly galleryId: number | null,
+    public readonly title: { english: string; japanese: string; pretty: string },
+    public readonly displayTitle: string,
+    public readonly artists: string[],
+    public readonly parodies: string[],
+    public readonly characters: string[],
+    public readonly groups: string[],
+    public readonly languages: string[],
+    public readonly categories: string[],
+    public readonly tags: string[],
+    public readonly pageCount: number,
+    public readonly downloadedAt: string,
+    public readonly pages: string[],
+    public readonly coverName: string | null,
+    public readonly pdfName: string | null,
+    public readonly rootDir: string,
+    public readonly allowedFiles: Map<string, string>,
+  ) {}
+
+  mediaUrl(filename: string | null): string | null {
+    if (!filename) return null;
+    return `/media/${encodeURIComponent(this.key)}/${encodeURIComponent(filename)}`;
+  }
+
+  toSummary(): GallerySummary {
+    return {
+      key: this.key,
+      id: this.galleryId,
+      title: this.title,
+      display_title: this.displayTitle,
+      artists: this.artists,
+      parodies: this.parodies,
+      characters: this.characters,
+      groups: this.groups,
+      languages: this.languages,
+      categories: this.categories,
+      tags: this.tags,
+      page_count: this.pageCount,
+      downloaded_at: this.downloadedAt,
+      cover_url: this.mediaUrl(this.coverName),
+      pdf_url: this.mediaUrl(this.pdfName),
+      has_images: this.pages.length > 0,
+      has_pdf: this.pdfName !== null,
+    };
+  }
+
+  toDetail(): GalleryDetail {
+    return {
+      ...this.toSummary(),
+      pages: this.pages.map((name, idx) => ({
+        num: idx + 1,
+        name,
+        url: this.mediaUrl(name) ?? '',
+      })),
+    };
+  }
+}
+
+export class LibraryIndex {
+  public outputDir: string;
+  public entries = new Map<string, GalleryEntry>();
+  public orderedKeys: string[] = [];
+
+  constructor(outputDir: string) {
+    this.outputDir = outputDir;
+    this.rescan();
+  }
+
+  rescan(): number {
+    const entries = new Map<string, GalleryEntry>();
+    const usedKeys = new Set<string>();
+
+    if (fsSync.existsSync(this.outputDir) && fsSync.statSync(this.outputDir).isDirectory()) {
+      const rootResolved = path.resolve(this.outputDir);
+      const folderPdfNames = new Set<string>();
+      const dirItems = fsSync
+        .readdirSync(this.outputDir, { withFileTypes: true })
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+
+      for (const item of dirItems) {
+        const fullPath = path.join(this.outputDir, item.name);
+        if (item.isDirectory()) {
+          const entry = this.scanFolder(fullPath, usedKeys);
+          if (entry) {
+            entries.set(entry.key, entry);
+            if (entry.pdfName) folderPdfNames.add(entry.pdfName);
+          }
+        } else if (
+          item.isFile() &&
+          path.extname(item.name).toLowerCase() === '.pdf' &&
+          fsSync.statSync(fullPath).size > 0
+        ) {
+          if (folderPdfNames.has(item.name)) continue;
+          const entry = this.scanFlatPdf(fullPath, rootResolved, usedKeys);
+          entries.set(entry.key, entry);
+        }
+      }
+    }
+
+    const ordered = [...entries.values()].sort((a, b) => {
+      if (a.downloadedAt !== b.downloadedAt) {
+        return b.downloadedAt.localeCompare(a.downloadedAt);
+      }
+      if ((a.galleryId ?? 0) !== (b.galleryId ?? 0)) {
+        return (b.galleryId ?? 0) - (a.galleryId ?? 0);
+      }
+      return b.displayTitle.toLowerCase().localeCompare(a.displayTitle.toLowerCase());
+    });
+
+    this.entries = entries;
+    this.orderedKeys = ordered.map((e) => e.key);
+    return this.entries.size;
+  }
+
+  private scanFolder(galleryDir: string, usedKeys: Set<string>): GalleryEntry | null {
+    let info: Record<string, unknown> = {};
+    const infoPath = path.join(galleryDir, 'info.json');
+    if (fsSync.existsSync(infoPath)) {
+      try {
+        const parsed = JSON.parse(fsSync.readFileSync(infoPath, 'utf8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          info = parsed as Record<string, unknown>;
+        }
+      } catch {
+        info = {};
+      }
+    }
+
+    const pages = getPageImagesSync(galleryDir);
+    const pdfFile = findPdfFile(galleryDir);
+    if (pages.length === 0 && pdfFile === null) {
+      return null;
+    }
+
+    const dirName = path.basename(galleryDir);
+    const gid =
+      typeof info.id === 'number' && Number.isInteger(info.id)
+        ? info.id
+        : extractIdFromName(dirName);
+    const key = makeUniqueKey(gid, dirName, usedKeys);
+
+    const rawTitle = (info.title && typeof info.title === 'object' ? info.title : {}) as Record<
+      string,
+      unknown
+    >;
+    const fallback = fallbackTitle(dirName);
+    const title = {
+      english: String(rawTitle.english ?? '').trim(),
+      japanese: String(rawTitle.japanese ?? '').trim(),
+      pretty: String(rawTitle.pretty ?? '').trim(),
+    };
+    const displayTitle = title.pretty || title.english || title.japanese || fallback;
+    if (!title.english && !title.pretty) {
+      title.english = fallback;
+    }
+
+    const coverFile = findCoverFile(galleryDir, info, pages);
+    const downloadedAt = String(info.downloaded_at ?? '').trim() || mtimeIso(galleryDir);
+
+    const rootResolved = path.resolve(galleryDir);
+    const allowedFiles = new Map<string, string>();
+    for (const p of pages) {
+      allowedFiles.set(path.basename(p), path.resolve(p));
+    }
+    if (coverFile) {
+      allowedFiles.set(path.basename(coverFile), path.resolve(coverFile));
+    }
+    if (pdfFile) {
+      allowedFiles.set(path.basename(pdfFile), path.resolve(pdfFile));
+    }
+
+    const pageCount =
+      pages.length > 0
+        ? pages.length
+        : typeof info.pages === 'number' && Number.isInteger(info.pages)
+          ? info.pages
+          : 0;
+
+    return new GalleryEntry(
+      key,
+      gid,
+      title,
+      displayTitle,
+      strList(info.artists),
+      strList(info.parodies),
+      strList(info.characters),
+      strList(info.groups),
+      strList(info.languages),
+      strList(info.categories),
+      strList(info.tags),
+      pageCount,
+      downloadedAt,
+      pages.map((p) => path.basename(p)),
+      coverFile ? path.basename(coverFile) : null,
+      pdfFile ? path.basename(pdfFile) : null,
+      rootResolved,
+      allowedFiles,
+    );
+  }
+
+  private scanFlatPdf(pdfFile: string, rootResolved: string, usedKeys: Set<string>): GalleryEntry {
+    const fileName = path.basename(pdfFile);
+    const stem = path.basename(pdfFile, path.extname(pdfFile));
+    const gid = extractIdFromName(stem);
+    const key = makeUniqueKey(gid, stem, usedKeys);
+    const displayTitle = fallbackTitle(stem);
+
+    return new GalleryEntry(
+      key,
+      gid,
+      { english: displayTitle, japanese: '', pretty: displayTitle },
+      displayTitle,
+      [],
+      [],
+      [],
+      [],
+      [],
+      ['pdf'],
+      [],
+      0,
+      mtimeIso(pdfFile),
+      [],
+      null,
+      fileName,
+      rootResolved,
+      new Map([[fileName, path.resolve(pdfFile)]]),
+    );
+  }
+
+  listSummaries(): GallerySummary[] {
+    return this.orderedKeys
+      .map((k) => this.entries.get(k)?.toSummary())
+      .filter((s): s is GallerySummary => s !== undefined);
+  }
+
+  get(key: string): GalleryEntry | undefined {
+    return this.entries.get(key);
+  }
+}
