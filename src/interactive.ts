@@ -2,8 +2,14 @@ import * as clack from '@clack/prompts';
 import chalk from 'chalk';
 import { parseCodes } from './cli.js';
 import { DEFAULT_WASM_PDF_WARNING, isFastPdfAvailable, setupFastPdf } from './pdf.js';
-import { loadState } from './state.js';
-import type { CliConfig, FolderNamingScheme, OutputFormat } from './types.js';
+import {
+  getUserConfigPath,
+  loadState,
+  loadUserConfig,
+  resolveCredentials,
+  saveUserConfig,
+} from './state.js';
+import type { CliConfig, FolderNamingScheme, OutputFormat, SearchSort } from './types.js';
 import { DEFAULT_WEB_PORT } from './web/server.js';
 
 const ACCENT = chalk.hex('#ed2553');
@@ -21,8 +27,8 @@ function stripQuotes(val: string): string {
   return val.trim().replace(/^['"]|['"]$/g, '');
 }
 
-async function promptPdfSetupIfNeeded(fmt: OutputFormat): Promise<void> {
-  if (fmt !== 'pdf' && fmt !== 'both') return;
+async function promptPdfSetupIfNeeded(formats: OutputFormat[]): Promise<void> {
+  if (!formats.includes('pdf')) return;
   if (await isFastPdfAvailable()) return;
 
   clack.log.warn(DEFAULT_WASM_PDF_WARNING);
@@ -52,8 +58,11 @@ export function formatSummaryCard(config: CliConfig): string {
     lines.push(`${chalk.dim(label.padEnd(13))} ${value}`);
   };
 
-  if (config.mode === 'setup_fast_pdf') {
-    row('Mode', ACCENT('Setup fast native PDF engine (sharp)'));
+  if (config.mode === 'setup') {
+    row('Mode', ACCENT('Setup & Defaults'));
+    if (config.apiKey) row('API Key', chalk.green('Set'));
+    if (config.token) row('Token', chalk.green('Set'));
+    if (config.setupFastPdf) row('Fast PDF', 'Install sharp');
     return lines.join('\n');
   }
 
@@ -62,6 +71,7 @@ export function formatSummaryCard(config: CliConfig): string {
     row('Library', config.output);
     row('Port', String(config.port ?? DEFAULT_WEB_PORT));
     row('LAN Expose', config.expose ? chalk.yellow('Yes (0.0.0.0)') : 'No (127.0.0.1)');
+    if (config.pin) row('PIN', chalk.green('Protected'));
     return lines.join('\n');
   }
 
@@ -75,10 +85,12 @@ export function formatSummaryCard(config: CliConfig): string {
     return lines.join('\n');
   }
 
+  const fmtStr = config.formats.join(' + ');
+
   if (config.mode === 'download_favorites') {
     row('Mode', ACCENT('Download Favorites'));
     row('Output', config.output);
-    row('Format', config.flat ? `${config.format} (flat)` : config.format);
+    row('Format', config.flat ? `${fmtStr} (flat)` : fmtStr);
     row('Concurrency', String(config.concurrency));
     row(
       'Credentials',
@@ -87,11 +99,23 @@ export function formatSummaryCard(config: CliConfig): string {
     return lines.join('\n');
   }
 
+  if (config.mode === 'download_search') {
+    row('Mode', ACCENT('Search & Download'));
+    row('Query', config.searchQuery ?? '');
+    row('Sort', config.searchSort ?? 'date');
+    if (config.searchLimit) row('Limit', String(config.searchLimit));
+    row('Output', config.output);
+    row('Format', config.flat ? `${fmtStr} (flat)` : fmtStr);
+    row('Concurrency', String(config.concurrency));
+    if (config.serve) row('Web Reader', `http://127.0.0.1:${config.port ?? DEFAULT_WEB_PORT}`);
+    return lines.join('\n');
+  }
+
   row('Mode', ACCENT('Download Galleries'));
   row('Input', config.input ?? '');
   row('Output', config.output);
   row('Naming', config.folderName);
-  row('Format', config.flat ? `${config.format} (flat)` : config.format);
+  row('Format', config.flat ? `${fmtStr} (flat)` : fmtStr);
   row('Concurrency', String(config.concurrency));
   return lines.join('\n');
 }
@@ -112,6 +136,65 @@ async function confirmSummaryAndStart(config: CliConfig): Promise<CliConfig> {
   return config;
 }
 
+export async function promptSetupInteractive(): Promise<void> {
+  const existing = loadUserConfig();
+  clack.intro(`${BADGE} ${chalk.dim('setup')}`);
+
+  const rawKey = stripQuotes(
+    guardCancel(
+      await clack.password({
+        message: existing.apiKey
+          ? 'Default nhentai API key (leave blank to keep current)'
+          : 'Default nhentai API key (optional, press Enter to skip)',
+      }),
+    ),
+  );
+
+  const rawToken = stripQuotes(
+    guardCancel(
+      await clack.password({
+        message: existing.token
+          ? 'Default nhentai access_token (leave blank to keep current)'
+          : 'Default nhentai access_token (optional, press Enter to skip)',
+      }),
+    ),
+  );
+
+  if (rawKey || rawToken) {
+    await saveUserConfig({
+      ...(rawKey ? { apiKey: rawKey } : {}),
+      ...(rawToken ? { token: rawToken } : {}),
+    });
+    clack.log.success(`Saved default credentials to ${chalk.dim(getUserConfigPath())}`);
+  } else {
+    clack.log.info('No credential changes saved.');
+  }
+
+  if (await isFastPdfAvailable()) {
+    clack.log.success('Fast native PDF engine (sharp) is already installed.');
+  } else {
+    const installFast = guardCancel(
+      await clack.confirm({
+        message: 'Install optional fast native PDF engine (sharp, ~30 MB into ~/.nh-dl/native)?',
+        initialValue: false,
+      }),
+    );
+    if (installFast) {
+      const spin = clack.spinner();
+      spin.start('Installing sharp for fast PDF generation...');
+      try {
+        const dir = await setupFastPdf();
+        spin.stop(`Fast native PDF engine installed at ${chalk.dim(dir)}`);
+      } catch (err) {
+        spin.stop(chalk.red(`Failed to install sharp: ${(err as Error).message}`));
+        throw err;
+      }
+    }
+  }
+
+  clack.outro(ACCENT('Setup complete.'));
+}
+
 export async function promptInteractive(): Promise<CliConfig> {
   const state = loadState();
   clack.intro(`${BADGE} ${chalk.dim('interactive')}`);
@@ -119,25 +202,27 @@ export async function promptInteractive(): Promise<CliConfig> {
   type MenuChoice =
     | 'repeat_last'
     | 'download_file'
+    | 'download_search'
     | 'download_favorites'
     | 'export_favorites'
     | 'serve'
-    | 'setup_fast_pdf';
+    | 'setup';
 
   const options: Array<{ value: MenuChoice; label: string; hint?: string }> = [];
   if (state.input.trim()) {
     options.push({
       value: 'repeat_last',
       label: 'Repeat last download',
-      hint: `${state.input} • ${state.format} • ${state.output}`,
+      hint: `${state.input} • ${state.formats.join('+')} • ${state.output}`,
     });
   }
   options.push(
     { value: 'download_file', label: 'Download from codes file or list' },
+    { value: 'download_search', label: 'Search nhentai and download' },
     { value: 'download_favorites', label: 'Download all user favorites directly' },
     { value: 'export_favorites', label: 'Export user favorites to a .txt file' },
     { value: 'serve', label: 'Launch local web reader', hint: `port ${DEFAULT_WEB_PORT}` },
-    { value: 'setup_fast_pdf', label: 'Setup fast native PDF engine (sharp)' },
+    { value: 'setup', label: 'Setup default API key & fast PDF engine' },
   );
 
   const mode = guardCancel(
@@ -147,32 +232,37 @@ export async function promptInteractive(): Promise<CliConfig> {
     }),
   );
 
+  const savedCreds = resolveCredentials();
+
   if (mode === 'repeat_last') {
-    await promptPdfSetupIfNeeded(state.format);
+    await promptPdfSetupIfNeeded(state.formats);
     return confirmSummaryAndStart({
       mode: 'download_file',
       interactive: true,
       input: state.input,
       output: state.output,
       folderName: state.folderName,
-      format: state.format,
+      formats: state.formats,
       flat: state.flat,
       concurrency: state.concurrency,
       saveInfo: true,
+      token: savedCreds.token,
+      apiKey: savedCreds.apiKey,
     });
   }
 
-  if (mode === 'setup_fast_pdf') {
-    return confirmSummaryAndStart({
-      mode: 'setup_fast_pdf',
+  if (mode === 'setup') {
+    clack.outro(ACCENT('Opening setup…'));
+    return {
+      mode: 'setup',
       interactive: true,
       output: state.output,
       folderName: state.folderName,
-      format: state.format,
+      formats: state.formats,
       flat: state.flat,
       concurrency: state.concurrency,
       saveInfo: true,
-    });
+    };
   }
 
   if (mode === 'serve') {
@@ -206,6 +296,17 @@ export async function promptInteractive(): Promise<CliConfig> {
         initialValue: false,
       }),
     );
+    let pin: string | undefined;
+    if (expose) {
+      const rawPin = stripQuotes(
+        guardCancel(
+          await clack.password({
+            message: 'Optional PIN/password to protect LAN access (leave blank for none)',
+          }),
+        ),
+      );
+      if (rawPin) pin = rawPin;
+    }
 
     return confirmSummaryAndStart({
       mode: 'serve',
@@ -213,31 +314,30 @@ export async function promptInteractive(): Promise<CliConfig> {
       output: outStr || state.output,
       outputExplicit: true,
       folderName: state.folderName,
-      format: state.format,
+      formats: state.formats,
       flat: state.flat,
       concurrency: state.concurrency,
       saveInfo: true,
       port: Number.parseInt(portStr || String(DEFAULT_WEB_PORT), 10),
       expose,
+      pin,
     });
   }
 
   if (mode === 'download_favorites' || mode === 'export_favorites') {
-    const envToken = process.env.NHENTAI_TOKEN || process.env.NHENTAI_SESSION_ID || '';
-    const envKey = process.env.NHENTAI_API_KEY || '';
-    const hasEnv = Boolean(envToken || envKey);
+    const hasSaved = Boolean(savedCreds.token || savedCreds.apiKey);
 
     const rawToken = stripQuotes(
       guardCancel(
         await clack.password({
-          message: hasEnv
-            ? 'nhentai access_token (leave blank to use .env)'
+          message: hasSaved
+            ? 'nhentai access_token (leave blank to use saved/env credentials)'
             : 'nhentai access_token',
         }),
       ),
     );
-    const token = rawToken || envToken || undefined;
-    const apiKey = rawToken ? undefined : envKey || undefined;
+    const token = rawToken || savedCreds.token;
+    const apiKey = rawToken ? undefined : savedCreds.apiKey;
 
     if (mode === 'download_favorites') {
       const outStr = stripQuotes(
@@ -249,23 +349,24 @@ export async function promptInteractive(): Promise<CliConfig> {
           }),
         ),
       );
-      const fmt = guardCancel(
-        await clack.select<OutputFormat>({
-          message: 'Output format',
-          initialValue: state.format,
+      const formats = guardCancel(
+        await clack.multiselect<OutputFormat>({
+          message: 'Output formats (Space to toggle, Enter to confirm)',
+          initialValues: state.formats,
+          required: true,
           options: [
             { value: 'image', label: 'image', hint: 'folder of page images' },
             { value: 'pdf', label: 'pdf', hint: 'single PDF per gallery' },
-            { value: 'both', label: 'both', hint: 'images + PDF' },
+            { value: 'cbz', label: 'cbz', hint: 'comic archive (.cbz)' },
           ],
         }),
       );
-      await promptPdfSetupIfNeeded(fmt);
+      await promptPdfSetupIfNeeded(formats);
       const flat =
-        fmt === 'pdf' || fmt === 'both'
+        formats.includes('pdf') || formats.includes('cbz')
           ? guardCancel(
               await clack.confirm({
-                message: 'Flat PDF output (no subfolders)?',
+                message: 'Flat archive output (no subfolders)?',
                 initialValue: state.flat,
               }),
             )
@@ -278,7 +379,7 @@ export async function promptInteractive(): Promise<CliConfig> {
         apiKey,
         output: outStr || state.output,
         folderName: state.folderName,
-        format: fmt,
+        formats,
         flat,
         concurrency: state.concurrency,
         saveInfo: true,
@@ -302,38 +403,89 @@ export async function promptInteractive(): Promise<CliConfig> {
       exportFile: outTxt || 'favorites.txt',
       output: state.output,
       folderName: state.folderName,
-      format: state.format,
+      formats: state.formats,
       flat: state.flat,
       concurrency: state.concurrency,
       saveInfo: true,
     });
   }
 
+  let searchQuery = '';
+  let searchSort: SearchSort = 'date';
+  let searchLimit: number | undefined;
   let codesInput = '';
-  while (true) {
-    const raw = stripQuotes(
-      guardCancel(
+
+  if (mode === 'download_search') {
+    while (true) {
+      const rawQuery = guardCancel(
         await clack.text({
-          message: 'Codes file or comma-separated codes/URLs',
-          defaultValue: state.input || undefined,
-          placeholder: state.input || 'codes.txt or 177013, 228922',
+          message: 'Search query (e.g. language:english tag:vanilla)',
+          placeholder: 'language:english',
         }),
-      ),
-    );
-    if (!raw) {
-      clack.log.error('Input cannot be empty.');
-      continue;
-    }
-    try {
-      const codes = await parseCodes(raw);
-      if (codes.length === 0) {
-        clack.log.error('No valid codes found in input.');
+      ).trim();
+      if (!rawQuery) {
+        clack.log.error('Search query cannot be empty.');
         continue;
       }
-      codesInput = raw;
+      searchQuery = rawQuery;
       break;
-    } catch (err) {
-      clack.log.error((err as Error).message);
+    }
+    searchSort = guardCancel(
+      await clack.select<SearchSort>({
+        message: 'Sort results by',
+        initialValue: 'date',
+        options: [
+          { value: 'date', label: 'Recent (date)' },
+          { value: 'popular', label: 'Popular (all time)' },
+          { value: 'popular-week', label: 'Popular (this week)' },
+          { value: 'popular-today', label: 'Popular (today)' },
+        ],
+      }),
+    );
+    const rawLimit = guardCancel(
+      await clack.text({
+        message: 'Max galleries to download (blank for all)',
+        placeholder: '25',
+        validate: (val) => {
+          const t = (val ?? '').trim();
+          if (!t) return undefined;
+          const n = Number(t);
+          if (!Number.isInteger(n) || n <= 0) {
+            return 'Enter a positive integer';
+          }
+          return undefined;
+        },
+      }),
+    ).trim();
+    if (rawLimit) {
+      searchLimit = Number.parseInt(rawLimit, 10);
+    }
+  } else {
+    while (true) {
+      const raw = stripQuotes(
+        guardCancel(
+          await clack.text({
+            message: 'Codes file or comma-separated codes/URLs',
+            defaultValue: state.input || undefined,
+            placeholder: state.input || 'codes.txt or 177013, 228922',
+          }),
+        ),
+      );
+      if (!raw) {
+        clack.log.error('Input cannot be empty.');
+        continue;
+      }
+      try {
+        const codes = await parseCodes(raw);
+        if (codes.length === 0) {
+          clack.log.error('No valid codes found in input.');
+          continue;
+        }
+        codesInput = raw;
+        break;
+      } catch (err) {
+        clack.log.error((err as Error).message);
+      }
     }
   }
 
@@ -357,24 +509,25 @@ export async function promptInteractive(): Promise<CliConfig> {
       ],
     }),
   );
-  const format = guardCancel(
-    await clack.select<OutputFormat>({
-      message: 'Output format',
-      initialValue: state.format,
+  const formats = guardCancel(
+    await clack.multiselect<OutputFormat>({
+      message: 'Output formats (Space to toggle, Enter to confirm)',
+      initialValues: state.formats,
+      required: true,
       options: [
         { value: 'image', label: 'image', hint: 'folder of page images' },
         { value: 'pdf', label: 'pdf', hint: 'single PDF per gallery' },
-        { value: 'both', label: 'both', hint: 'images + PDF' },
+        { value: 'cbz', label: 'cbz', hint: 'comic archive (.cbz)' },
       ],
     }),
   );
-  await promptPdfSetupIfNeeded(format);
+  await promptPdfSetupIfNeeded(formats);
 
   const flat =
-    format === 'pdf' || format === 'both'
+    formats.includes('pdf') || formats.includes('cbz')
       ? guardCancel(
           await clack.confirm({
-            message: 'Flat PDF output (no subfolders)?',
+            message: 'Flat archive output (no subfolders)?',
             initialValue: state.flat,
           }),
         )
@@ -403,16 +556,38 @@ export async function promptInteractive(): Promise<CliConfig> {
     }),
   );
 
+  if (mode === 'download_search') {
+    return confirmSummaryAndStart({
+      mode: 'download_search',
+      interactive: true,
+      searchQuery,
+      searchSort,
+      searchLimit,
+      output: outStr || state.output,
+      folderName,
+      formats,
+      flat,
+      concurrency: Number.parseInt(concStr || String(state.concurrency), 10),
+      saveInfo: true,
+      token: savedCreds.token,
+      apiKey: savedCreds.apiKey,
+      serve,
+      port: DEFAULT_WEB_PORT,
+    });
+  }
+
   return confirmSummaryAndStart({
     mode: 'download_file',
     interactive: true,
     input: codesInput,
     output: outStr || state.output,
     folderName,
-    format,
+    formats,
     flat,
     concurrency: Number.parseInt(concStr || String(state.concurrency), 10),
     saveInfo: true,
+    token: savedCreds.token,
+    apiKey: savedCreds.apiKey,
     serve,
     port: DEFAULT_WEB_PORT,
   });
