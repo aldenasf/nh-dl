@@ -1140,6 +1140,12 @@
           img.style.maxHeight = `calc((100vh - 125px) * ${scale})`;
           img.style.maxWidth = `${96 * scale}vw`;
           img.style.width = "auto";
+        } else if (prefs.fit === "original") {
+          img.style.width = img.naturalWidth
+            ? `${Math.round(img.naturalWidth * scale)}px`
+            : "";
+          img.style.maxWidth = "none";
+          img.style.maxHeight = "";
         } else {
           img.style.width = `calc(min(980px, 96vw) * ${scale})`;
           img.style.maxWidth = "none";
@@ -1397,6 +1403,7 @@
         [
           ["width", "Fit horizontally"],
           ["height", "Fit on screen"],
+          ["original", "Original"],
         ],
         (val) => {
           prefs.fit = val;
@@ -1539,7 +1546,9 @@
         window.scrollBy({ top: scrollStep, behavior: "auto" });
       } else if (k === "f") {
         ev.preventDefault();
-        prefs.fit = prefs.fit === "width" ? "height" : "width";
+        const fitOrder = ["width", "height", "original"];
+        const nextIdx = (fitOrder.indexOf(prefs.fit) + 1) % fitOrder.length;
+        prefs.fit = fitOrder[nextIdx];
         stage.className = `reader-stage fit-${prefs.fit}`;
         applyZoomToStage();
         patchState({ reader_prefs: { fit: prefs.fit } }).catch(() => {});
