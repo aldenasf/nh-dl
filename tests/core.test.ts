@@ -257,17 +257,18 @@ describe('PDF builder (WASM WebP + PNG)', () => {
   });
 });
 
-describe('BatchLogBuffer and ResizeAwareProgress debounce', () => {
-  it('truncates long details cleanly and debounces resize redraws', () => {
+describe('BatchLogBuffer and ResizeAwareProgress', () => {
+  it('truncates long details cleanly and handles non-TTY progress safely', () => {
     const buf = new BatchLogBuffer(2, './downloads');
     const entry = buf.add('success', 1, 2, 177013, 'A'.repeat(120));
     const formatted = buf.formatEntry(entry, 50);
     assert.ok(formatted.includes('…'));
 
     const prog = new ResizeAwareProgress(buf, 150, false);
-    assert.equal(prog.shouldRedrawOnResize(80, 1000), false);
-    assert.equal(prog.shouldRedrawOnResize(100, 1000), false);
-    assert.equal(prog.shouldRedrawOnResize(100, 1100), false);
-    assert.equal(prog.shouldRedrawOnResize(100, 1200), true);
+    prog.start();
+    prog.setBatchProgress(1, 2);
+    prog.setGalleryProgress('[177013] Demo', 1, 10, '1.2 MB/s');
+    prog.clearGalleryProgress();
+    prog.stop();
   });
 });

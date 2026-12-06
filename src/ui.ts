@@ -1,5 +1,7 @@
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import chalk from 'chalk';
+import cliProgress from 'cli-progress';
 
 export type LogKind = 'success' | 'skip' | 'error';
 
@@ -100,156 +102,111 @@ export class BatchLogBuffer {
     const detail = BatchLogBuffer.truncate(entry.detail, avail);
     return `${chalk.green('✔')} ${chalk.dim(`[${entry.index}/${entry.total}]`)} ${chalk.cyan(String(entry.code))} ${detail}`;
   }
-
-  renderToAnsi(cols: number): string {
-    const lines: string[] = [];
-    lines.push(chalk.cyan('┌──────────────────────────────────────┐'));
-    lines.push(`${chalk.cyan('│')}  ${chalk.bold.magentaBright('nh-dl')}`);
-    lines.push(chalk.cyan('└──────────────────────────────────────┘'));
-    lines.push(`${chalk.cyan('ℹ')} Queued ${chalk.bold(String(this.total))} codes for download.`);
-    lines.push(`${chalk.cyan('ℹ')} Output folder: ${chalk.dim(path.resolve(this.outputDir))}`);
-    lines.push(chalk.dim('─'.repeat(Math.min(Math.max(40, cols), 80))));
-    for (const entry of this.entries) {
-      lines.push(this.formatEntry(entry, cols));
-    }
-    return `${lines.join('\n')}\n`;
-  }
-}
-
-export interface ProgressTaskState {
-  label: string;
-  done: number;
-  total: number;
-  speed?: string;
 }
 
 export class ResizeAwareProgress {
-  private lastCols = getTerminalWidth();
-  private pendingCols: number | null = null;
-  private lastResizeAt = 0;
-  private redrawing = false;
-  private activeLines = 0;
-  private batchTask: ProgressTaskState | null = null;
-  private galleryTask: ProgressTaskState | null = null;
-  private spinnerIdx = 0;
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private multiBar: cliProgress.MultiBar | null = null;
+  private batchBar: cliProgress.SingleBar | null = null;
+  private galleryBar: cliProgress.SingleBar | null = null;
   private readonly isTty: boolean;
 
-  constructor(
-    private readonly logBuffer?: BatchLogBuffer,
-    private readonly debounceMs = 150,
-    isTtyOverride?: boolean,
-  ) {
+  constructor(_logBuffer?: BatchLogBuffer, _debounceMs = 150, isTtyOverride?: boolean) {
     this.isTty = isTtyOverride ?? Boolean(process.stdout.isTTY);
   }
 
-  shouldRedrawOnResize(cols: number, now = Date.now()): boolean {
-    if (!this.logBuffer || this.redrawing) return false;
-    if (cols === this.lastCols) {
-      this.pendingCols = null;
-      return false;
-    }
-    if (this.pendingCols !== cols) {
-      this.pendingCols = cols;
-      this.lastResizeAt = now;
-      return false;
-    }
-    if (now - this.lastResizeAt < this.debounceMs) {
-      return false;
-    }
-    this.lastCols = cols;
-    this.pendingCols = null;
-    return true;
-  }
-
   start(): void {
-    if (!this.isTty) return;
-    this.timer = setInterval(() => {
-      this.spinnerIdx = (this.spinnerIdx + 1) % 4;
-      this.renderLive();
-    }, 120);
+    if (!this.isTty || this.multiBar) return;
+    this.multiBar = new cliProgress.MultiBar({
+      stream: process.stdout,
+      hideCursor: true,
+      clearOnComplete: true,
+      stopOnComplete: false,
+      linewrap: false,
+      fps: 10,
+      barsize: 24,
+      format: (_options, params, payload: { label?: string; speed?: string }) => {
+        const cols = getTerminalWidth();
+        const pct = Math.min(100, Math.round(params.progress * 100));
+        const stats = `${params.value}/${params.total} ${pct}%`;
+        const speedPlain = payload?.speed ? ` ${payload.speed}` : '';
+        const speed = payload?.speed ? ` ${chalk.dim(payload.speed)}` : '';
+        const rawLabel = payload?.label ?? '';
+        const plainLabel = stripVTControlCharacters(rawLabel);
+
+        const MAX_LABEL = 30;
+        const MIN_BAR = 8;
+        const rightPlain = `${stats}${speedPlain}`;
+        const rightStyled = `${stats}${speed}`;
+        const rightWidth = Math.max(22, rightPlain.length);
+        const rightCol = rightStyled + ' '.repeat(rightWidth - rightPlain.length);
+
+        const avail = cols - (rightWidth + 2);
+        const labelWidth = Math.min(MAX_LABEL, Math.max(8, avail - MIN_BAR));
+        const barSize = Math.max(MIN_BAR, avail - labelWidth);
+
+        let label: string;
+        if (plainLabel.length > labelWidth) {
+          label = `${plainLabel.slice(0, Math.max(1, labelWidth - 1)).trimEnd()}…`;
+          const visLen = label.length;
+          if (visLen < labelWidth) {
+            label += ' '.repeat(labelWidth - visLen);
+          }
+        } else {
+          label = rawLabel + ' '.repeat(labelWidth - plainLabel.length);
+        }
+
+        const filledLen = Math.round(params.progress * barSize);
+        const bar =
+          chalk.cyan('━'.repeat(filledLen)) +
+          chalk.dim('─'.repeat(Math.max(0, barSize - filledLen)));
+        return `${label} ${bar} ${rightCol}`;
+      },
+    });
   }
 
   stop(): void {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
-    if (this.isTty) {
-      this.clearLiveBlock();
+    if (this.multiBar) {
+      this.multiBar.stop();
+      this.multiBar = null;
+      this.batchBar = null;
+      this.galleryBar = null;
     }
   }
 
   setBatchProgress(done: number, total: number): void {
-    this.batchTask = { label: chalk.bold.magenta('Batch'), done, total };
-    this.renderLive();
+    if (!this.multiBar) return;
+    const payload = { label: chalk.bold.magenta('Batch'), speed: '' };
+    if (!this.batchBar) {
+      this.batchBar = this.multiBar.create(total, done, payload);
+    } else {
+      this.batchBar.setTotal(total);
+      this.batchBar.update(done, payload);
+    }
   }
 
   setGalleryProgress(label: string, done: number, total: number, speed: string): void {
-    this.galleryTask = { label, done, total, speed };
-    this.renderLive();
+    if (!this.multiBar) return;
+    const payload = { label, speed };
+    if (!this.galleryBar) {
+      this.galleryBar = this.multiBar.create(total, done, payload);
+    } else {
+      this.galleryBar.setTotal(total);
+      this.galleryBar.update(done, payload);
+    }
   }
 
   clearGalleryProgress(): void {
-    this.galleryTask = null;
-    this.renderLive();
+    if (!this.multiBar || !this.galleryBar) return;
+    this.multiBar.remove(this.galleryBar);
+    this.galleryBar = null;
   }
 
   logLine(line: string): void {
-    if (!this.isTty) {
+    if (!this.multiBar) {
       console.log(line);
       return;
     }
-    this.clearLiveBlock();
-    process.stdout.write(`${line}\n`);
-    this.renderLive();
-  }
-
-  private clearLiveBlock(): void {
-    if (!this.isTty || this.activeLines === 0) return;
-    process.stdout.write(`\x1b[${this.activeLines}A\x1b[0J`);
-    this.activeLines = 0;
-  }
-
-  private renderTaskLine(task: ProgressTaskState, cols: number): string {
-    const spinnerFrames = ['⠋', '⠙', '⠹', '⠸'];
-    const spin = chalk.cyan(spinnerFrames[this.spinnerIdx % spinnerFrames.length]);
-    const pct = task.total > 0 ? Math.min(100, Math.round((task.done / task.total) * 100)) : 0;
-    const countStr = `${task.done}/${task.total}`;
-    const speedStr = task.speed ? chalk.dim(` ${task.speed}`) : '';
-    const descWidth = Math.max(10, Math.min(34, Math.floor(cols / 3), cols - 44));
-    const barWidth = Math.max(8, Math.min(30, cols - (36 + descWidth)));
-    const filled = task.total > 0 ? Math.round((task.done / task.total) * barWidth) : 0;
-    const bar =
-      chalk.cyan('━'.repeat(filled)) + chalk.dim('─'.repeat(Math.max(0, barWidth - filled)));
-
-    return `${spin} ${task.label} ${bar} ${countStr} ${pct}%${speedStr}`;
-  }
-
-  private renderLive(): void {
-    if (!this.isTty) return;
-    const cols = getTerminalWidth();
-
-    if (this.shouldRedrawOnResize(cols) && this.logBuffer) {
-      this.redrawing = true;
-      try {
-        const rendered = this.logBuffer.renderToAnsi(cols);
-        process.stdout.write(`\x1b[2J\x1b[3J\x1b[H${rendered}`);
-        this.activeLines = 0;
-      } finally {
-        this.redrawing = false;
-      }
-    }
-
-    const lines: string[] = [];
-    if (this.batchTask) lines.push(this.renderTaskLine(this.batchTask, cols));
-    if (this.galleryTask) lines.push(this.renderTaskLine(this.galleryTask, cols));
-
-    this.clearLiveBlock();
-    if (lines.length > 0) {
-      process.stdout.write(`${lines.join('\n')}\n`);
-      this.activeLines = lines.length;
-    }
+    this.multiBar.log(`${line}\n`);
   }
 }
 
