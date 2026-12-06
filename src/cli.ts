@@ -1,6 +1,7 @@
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import { Command, type Help } from 'commander';
 import dotenv from 'dotenv';
@@ -91,11 +92,36 @@ export async function parseCodesSources(sources: string[]): Promise<number[]> {
     }
     return combined;
 }
+function readCliVersion(): string {
+    let dir = path.dirname(fileURLToPath(import.meta.url));
+    for (let i = 0; i < 4; i += 1) {
+        const candidate = path.join(dir, 'package.json');
+        if (fsSync.existsSync(candidate)) {
+            try {
+                const pkg = JSON.parse(fsSync.readFileSync(candidate, 'utf8')) as {
+                    name?: string;
+                    version?: string;
+                };
+                if (pkg.name === 'nh-dl' && typeof pkg.version === 'string' && pkg.version) {
+                    return pkg.version;
+                }
+            } catch {
+                // Continue searching parent directories
+            }
+        }
+        const parent = path.dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
+    }
+    return '0.0.0';
+}
+
+const CLI_VERSION = readCliVersion();
 
 function formatCliHelp(cmd: Command, helper: Help, rootName = 'nh-dl'): string {
     const isRoot = !cmd.parent;
     const badge = chalk.bgHex('#ed2553').white.bold(` ${rootName} `);
-    const version = chalk.green(`v${cmd.version() ?? '1.0.0'}`);
+    const version = chalk.green(`v${cmd.version() ?? CLI_VERSION}`);
     const tagline = isRoot
         ? 'Download nhentai galleries & read offline.'
         : helper.commandDescription(cmd);
@@ -306,7 +332,7 @@ export async function getArgs(
     program
         .name('nh-dl')
         .description('Download nhentai galleries & read offline.')
-        .version('1.0.0', '-V, --version', 'Show the version number and exit.')
+        .version(CLI_VERSION, '-V, --version', 'Show the version number and exit.')
         .helpOption('-h, --help', 'Show this help message.')
         .configureHelp({
             formatHelp: (cmd, helper) => formatCliHelp(cmd, helper),
@@ -497,7 +523,7 @@ export async function getArgs(
         (opts: { apiKey?: string; token?: string; fastPdf?: boolean }, cmd: Command) => {
             const state = loadState();
             const calledAsFastPdfAlias =
-                cmd.name() === 'setup-fast-pdf' || process.argv.includes('setup-fast-pdf');
+                cmd.name() === 'setup-fast-pdf' || argv.slice(2).includes('setup-fast-pdf');
             const hasExplicitFlag = Boolean(
                 opts.apiKey || opts.token || opts.fastPdf || calledAsFastPdfAlias,
             );

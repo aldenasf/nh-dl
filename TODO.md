@@ -10,9 +10,9 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - `DEFAULT_WASM_PDF_WARNING`, `resolvePdfEngine`, and `embedImageIntoPdf` instruct users to run `nh-dl --setup-fast-pdf`, which fails because `setup-fast-pdf` is a subcommand alias (`nh-dl setup --fast-pdf` or `nh-dl setup-fast-pdf`), not a flag.
 - [x] **Remove or implement the `Browse…` folder button in Web UI Settings (`src/web/static/app.js`, `src/web/server.ts`)**
   - The Settings view renders a `Browse…` button calling `POST /api/browse-folder`, which is hardcoded to return `501` (`Folder picker unavailable in CLI web server`). Either hide/remove the button or add a real folder picker / directory browser endpoint.
-- [ ] **Add `"Original"` scaling option to the in-reader Settings modal (`src/web/static/app.js`)**
+- [x] **Add `"Original"` scaling option to the in-reader Settings modal (`src/web/static/app.js`)**
   - `#/settings`, `src/web/state.ts`, and `styles.css` (`.fit-original`) all support `fit: "original"`, but the reader Settings modal only offers `Fit horizontally` (`width`) and `Fit on screen` (`height`), and pressing `F` only toggles between `width` and `height`.
-- [ ] **Read CLI version dynamically from `package.json` (`src/cli.ts`)**
+- [x] **Read CLI version dynamically from `package.json` (`src/cli.ts`)**
   - Version `'1.0.0'` is hardcoded in `program.version(...)` and `formatCliHelp`. Also update the `setup-fast-pdf` alias check in `setupCmd.action` to inspect the parsed command/argv instead of global `process.argv`.
 
 ## Security & LAN Exposure

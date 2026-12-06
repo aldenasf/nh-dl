@@ -152,6 +152,14 @@ describe('CLI code parsing', () => {
         assert.equal(setupCfg.interactive, false);
         assert.equal(setupCfg.apiKey, 'new-key');
         assert.equal(setupCfg.setupFastPdf, true);
+
+        const setupAliasCfg = await getArgs(['node', 'nh-dl', 'setup-fast-pdf'], {
+            exitOverride: true,
+            userConfigPath: cfgPath,
+        });
+        assert.equal(setupAliasCfg.mode, 'setup');
+        assert.equal(setupAliasCfg.interactive, false);
+        assert.equal(setupAliasCfg.setupFastPdf, true);
     });
 });
 
