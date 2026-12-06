@@ -1072,6 +1072,45 @@ button, input, select {
   gap: 8px;
 }
 
+.pin-gate {
+  min-height: 70vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+.pin-card {
+  width: min(360px, 94vw);
+  background: var(--bg-panel, #1b1b1b);
+  border: 1px solid #3c3c3c;
+  border-radius: 6px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.pin-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-bright);
+  margin: 0;
+}
+
+.pin-subtitle {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.pin-error {
+  font-size: 13px;
+  color: #ff6b81;
+  min-height: 18px;
+}
+
 .reader-title {
   font-weight: 700;
   color: var(--text-bright);

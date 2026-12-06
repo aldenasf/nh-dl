@@ -146,4 +146,51 @@ describe('Web server HTTP API and security', () => {
     const missing = await fetch(`${base}/api/galleries/does-not-exist`);
     assert.equal(missing.status, 404);
   });
+
+  it('enforces PIN via in-page /api/auth cookie and Basic Auth', async () => {
+    const root = await makeTmpDir();
+    const { server } = createWebServer({
+      outputDir: path.join(root, 'downloads'),
+      statePath: path.join(root, '.nh_dl_web.json'),
+      pin: '1234',
+    });
+    activeServers.push(server);
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+
+    // Public HTML/static assets load so browser can render in-page PIN form
+    const indexRes = await fetch(`${base}/`);
+    assert.equal(indexRes.status, 200);
+
+    const unauth = await fetch(`${base}/api/galleries`);
+    assert.equal(unauth.status, 401);
+
+    const badPin = await fetch(`${base}/api/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: '9999' }),
+    });
+    assert.equal(badPin.status, 401);
+
+    const goodPin = await fetch(`${base}/api/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: '1234' }),
+    });
+    assert.equal(goodPin.status, 200);
+    const cookie = goodPin.headers.get('set-cookie')?.split(';')[0] ?? '';
+    assert.ok(cookie.startsWith('nh_dl_session='));
+
+    const withCookie = await fetch(`${base}/api/galleries`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(withCookie.status, 200);
+
+    const withBasic = await fetch(`${base}/api/galleries`, {
+      headers: { Authorization: `Basic ${Buffer.from(':1234').toString('base64')}` },
+    });
+    assert.equal(withBasic.status, 200);
+  });
 });

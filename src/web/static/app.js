@@ -17,6 +17,7 @@
     byKey: new Map(),
     details: new Map(),
     outputDir: "",
+    locked: false,
     state: {
       library_dir: null,
       bookmarks: [],
@@ -1530,6 +1531,10 @@
   }
 
   function renderCurrentRoute() {
+    if (store.locked) {
+      renderPinGate();
+      return;
+    }
     const { segments, params } = parseRoute();
     const head = segments[0] || "";
 
@@ -1929,9 +1934,60 @@
 
   window.addEventListener("hashchange", renderCurrentRoute);
 
+  function renderPinGate() {
+    store.locked = true;
+    cleanupReader();
+    const header = document.querySelector("header");
+    if (header) header.style.display = "none";
+    appEl.innerHTML = "";
+    const gate = el("div", "pin-gate");
+    const card = el("form", "pin-card");
+    card.appendChild(el("h1", "pin-title", "Protected Library"));
+    card.appendChild(el("p", "pin-subtitle", "Enter the PIN to unlock this web reader."));
+
+    const input = el("input", "reader-jump-input");
+    input.type = "password";
+    input.placeholder = "Enter PIN";
+    input.autocomplete = "current-password";
+    card.appendChild(input);
+
+    const errLine = el("div", "pin-error");
+    card.appendChild(errLine);
+
+    const submitBtn = el("button", "reader-btn active", "Unlock");
+    submitBtn.type = "submit";
+    card.appendChild(submitBtn);
+
+    card.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      errLine.textContent = "";
+      submitBtn.disabled = true;
+      try {
+        await apiJson("/api/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin: input.value }),
+        });
+        await init();
+      } catch {
+        errLine.textContent = "Incorrect PIN. Please try again.";
+        input.select();
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    gate.appendChild(card);
+    appEl.appendChild(gate);
+    input.focus();
+  }
+
   async function init() {
     try {
       const data = await apiJson("/api/galleries");
+      store.locked = false;
+      const header = document.querySelector("header");
+      if (header) header.style.display = "";
       setGalleries(data.galleries);
       if (data.output_dir) store.outputDir = data.output_dir;
       if (data.state) store.state = data.state;
@@ -1939,6 +1995,10 @@
       updateFavCount();
       renderCurrentRoute();
     } catch (err) {
+      if (String(err.message).includes("Authentication required")) {
+        renderPinGate();
+        return;
+      }
       appEl.innerHTML = "";
       const box = el("div", "empty-state");
       box.appendChild(el("h2", "", "Failed to load library"));

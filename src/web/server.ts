@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -135,6 +136,38 @@ export interface WebServerOptions {
   statePath?: string;
   useSavedLibraryDir?: boolean;
   staticDir?: string;
+  pin?: string;
+}
+
+function timingSafeMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function isAuthorized(req: http.IncomingMessage, pin: string, sessionToken: string): boolean {
+  const cookieHeader = req.headers.cookie ?? '';
+  for (const part of cookieHeader.split(';')) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === 'nh_dl_session') {
+      const val = rest.join('=');
+      if (timingSafeMatch(val, sessionToken)) return true;
+    }
+  }
+
+  const header = req.headers.authorization;
+  if (!header?.startsWith('Basic ')) return false;
+  try {
+    const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
+    const colonIdx = decoded.indexOf(':');
+    if (colonIdx === -1) return false;
+    const user = decoded.slice(0, colonIdx);
+    const pass = decoded.slice(colonIdx + 1);
+    return timingSafeMatch(pass, pin) || (pass === '' && timingSafeMatch(user, pin));
+  } catch {
+    return false;
+  }
 }
 
 export function createWebServer(options: WebServerOptions): {
@@ -161,11 +194,48 @@ export function createWebServer(options: WebServerOptions): {
     return next;
   };
 
+  const sessionToken = options.pin
+    ? crypto.createHmac('sha256', crypto.randomBytes(32)).update(options.pin).digest('hex')
+    : '';
+
   const server = http.createServer(async (req, res) => {
     try {
       const method = req.method ?? 'GET';
       const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
       const pathname = parsedUrl.pathname;
+
+      if (method === 'POST' && pathname === '/api/auth') {
+        if (!options.pin) {
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+        let payload: Record<string, unknown> | null;
+        try {
+          payload = await readJsonBody(req);
+        } catch {
+          sendJson(res, 400, { error: 'Invalid JSON body' });
+          return;
+        }
+        const candidate = typeof payload?.pin === 'string' ? payload.pin : '';
+        if (!timingSafeMatch(candidate, options.pin)) {
+          sendJson(res, 401, { error: 'Invalid PIN' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': `nh_dl_session=${sessionToken}; HttpOnly; SameSite=Lax; Path=/`,
+        });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+
+      const isPublicAsset =
+        method === 'GET' && (pathname === '/' || pathname.startsWith('/static/'));
+
+      if (options.pin && !isPublicAsset && !isAuthorized(req, options.pin, sessionToken)) {
+        sendJson(res, 401, { error: 'Authentication required' });
+        return;
+      }
 
       if (method === 'GET' && pathname === '/') {
         const indexPath = path.join(staticDir, 'index.html');
@@ -389,6 +459,7 @@ export async function startWebServer(params: {
   port?: number;
   host?: string;
   expose?: boolean;
+  pin?: string;
   statePath?: string;
   useSavedLibraryDir?: boolean;
 }): Promise<RunningWebServer> {
@@ -396,6 +467,7 @@ export async function startWebServer(params: {
     outputDir,
     port = DEFAULT_WEB_PORT,
     expose = false,
+    pin,
     statePath = WEB_STATE_FILE,
     useSavedLibraryDir = false,
   } = params;
@@ -405,6 +477,7 @@ export async function startWebServer(params: {
     outputDir,
     statePath,
     useSavedLibraryDir,
+    pin,
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -443,6 +516,9 @@ export async function startWebServer(params: {
       `Web reader running at ${chalk.bold.underline(`http://${host}:${port}`)} ${chalk.dim('(Press Ctrl+C to stop)')}`,
     );
   }
+  if (pin) {
+    printInfo('PIN protection enabled.');
+  }
 
   return {
     server,
@@ -456,6 +532,7 @@ export async function serveWebUi(params: {
   port?: number;
   host?: string;
   expose?: boolean;
+  pin?: string;
   statePath?: string;
   useSavedLibraryDir?: boolean;
 }): Promise<void> {
