@@ -8,6 +8,7 @@ import { NHentaiClient, NotFoundError, UnauthorizedError } from '../src/api.js';
 import { parseCodes, parseCodesText } from '../src/cli.js';
 import { clearDohCache, isNhentaiHost, resolveDoh, setDohCacheEntry } from '../src/dns.js';
 import { ConcurrencyLimiter, downloadFile } from '../src/downloader.js';
+import { formatSummaryCard } from '../src/interactive.js';
 import { buildPdfFromImages, resetPdfEngineCache, resolvePdfEngine } from '../src/pdf.js';
 import { loadState, saveState } from '../src/state.js';
 import { getFolderName, sanitizeFilename, scanCompletedIds } from '../src/storage.js';
@@ -270,5 +271,22 @@ describe('BatchLogBuffer and ResizeAwareProgress', () => {
     prog.setGalleryProgress('[177013] Demo', 1, 10, '1.2 MB/s');
     prog.clearGalleryProgress();
     prog.stop();
+  });
+
+  it('formats interactive summary card without leaking secrets', () => {
+    const card = formatSummaryCard({
+      mode: 'download_favorites',
+      output: './downloads',
+      folderName: 'both',
+      format: 'pdf',
+      flat: true,
+      concurrency: 5,
+      saveInfo: true,
+      token: 'super-secret-token',
+      apiKey: 'super-secret-key',
+    });
+    assert.ok(!card.includes('super-secret-token'));
+    assert.ok(!card.includes('super-secret-key'));
+    assert.ok(card.includes('pdf (flat)'));
   });
 });

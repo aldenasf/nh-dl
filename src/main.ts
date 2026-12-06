@@ -270,10 +270,6 @@ export async function main(): Promise<void> {
     const config = await getArgs();
     await runApp(config);
   } catch (err) {
-    if (err && typeof err === 'object' && 'name' in err && err.name === 'ExitPromptError') {
-      console.log(chalk.yellow('\nAborted.'));
-      process.exit(0);
-    }
     printError((err as Error).message || String(err));
     process.exit(1);
   }

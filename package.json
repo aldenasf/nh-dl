@@ -11,7 +11,7 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.12.0"
   },
   "keywords": [
     "nhentai",
@@ -29,7 +29,7 @@
     "prepublishOnly": "npm run lint && npm test"
   },
   "dependencies": {
-    "@inquirer/prompts": "^7.10.1",
+    "@clack/prompts": "^1.9.0",
     "@jsquash/webp": "^1.5.0",
     "chalk": "^5.6.2",
     "cli-progress": "^3.12.0",
