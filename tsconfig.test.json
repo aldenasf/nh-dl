@@ -4,5 +4,6 @@
     "outDir": ".test-dist",
     "rootDir": "."
   },
-  "include": ["bin/**/*.ts", "src/**/*.ts", "tests/**/*.ts"]
+  "include": ["bin/**/*.ts", "src/**/*.ts", "tests/**/*.ts"],
+  "exclude": ["node_modules", "dist", ".test-dist"]
 }
