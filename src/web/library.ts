@@ -1,6 +1,13 @@
 import fsSync from 'node:fs';
 import path from 'node:path';
-import { extractIdFromName, getPageImagesSync, getPdfPath, IMAGE_EXTS } from '../storage.js';
+import { unzipSync } from 'fflate';
+import {
+    extractIdFromName,
+    getCbzPath,
+    getPageImagesSync,
+    getPdfPath,
+    IMAGE_EXTS,
+} from '../storage.js';
 
 const SAFE_KEY_RE = /[^A-Za-z0-9._-]+/g;
 const PREFIX_ID_RE = /^\[\d+\]\s*/;
@@ -96,6 +103,122 @@ function findPdfFile(galleryDir: string): string | null {
     return null;
 }
 
+function findCbzFile(galleryDir: string): string | null {
+    const dirName = path.basename(galleryDir);
+    const preferred = getCbzPath(galleryDir, dirName);
+    try {
+        const stat = fsSync.statSync(preferred);
+        if (stat.isFile() && stat.size > 0) return preferred;
+    } catch {
+        // Scan for any non-empty CBZ
+    }
+
+    try {
+        const files = fsSync
+            .readdirSync(galleryDir, { withFileTypes: true })
+            .filter((d) => d.isFile() && path.extname(d.name).toLowerCase() === '.cbz')
+            .map((d) => path.join(galleryDir, d.name))
+            .sort((a, b) => path.basename(a).localeCompare(path.basename(b)));
+
+        for (const file of files) {
+            if (fsSync.statSync(file).size > 0) return file;
+        }
+    } catch {
+        // Ignore read error
+    }
+    return null;
+}
+
+function unescapeXml(value: string): string {
+    return value
+        .replace(/&apos;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/&gt;/g, '>')
+        .replace(/&lt;/g, '<')
+        .replace(/&amp;/g, '&');
+}
+
+function xmlTagValue(xml: string, tag: string): string {
+    const match = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i'));
+    return match ? unescapeXml(match[1].trim()) : '';
+}
+
+function splitCsv(value: string): string[] {
+    return value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
+interface CbzMetaFallback {
+    id: number | null;
+    title: string;
+    artists: string[];
+    parodies: string[];
+    tags: string[];
+    languages: string[];
+}
+
+function parseComicInfoXml(xml: string): CbzMetaFallback {
+    const web = xmlTagValue(xml, 'Web');
+    const idMatch = web.match(/\/g\/(\d+)/);
+    return {
+        id: idMatch ? Number.parseInt(idMatch[1], 10) : null,
+        title: xmlTagValue(xml, 'Title'),
+        artists: splitCsv(xmlTagValue(xml, 'Writer')),
+        parodies: splitCsv(xmlTagValue(xml, 'Series')),
+        tags: splitCsv(xmlTagValue(xml, 'Tags')),
+        languages: splitCsv(xmlTagValue(xml, 'LanguageISO')),
+    };
+}
+
+function inspectCbz(
+    cbzFile: string,
+    readComicInfo: boolean,
+): { pages: string[]; cbzEntries: Map<string, string>; meta: CbzMetaFallback | null } {
+    const raw = new Uint8Array(fsSync.readFileSync(cbzFile));
+    const entryNames: string[] = [];
+    let comicInfoEntryName: string | null = null;
+
+    const extracted = unzipSync(raw, {
+        filter: (file) => {
+            const lower = file.name.toLowerCase();
+            if (readComicInfo && path.posix.basename(lower) === 'comicinfo.xml') {
+                comicInfoEntryName = file.name;
+                return true;
+            }
+            const ext = path.posix.extname(lower);
+            const stem = path.posix.basename(lower, ext);
+            if (!file.name.endsWith('/') && IMAGE_EXTS.has(ext) && stem !== 'cover') {
+                entryNames.push(file.name);
+            }
+            return false;
+        },
+    });
+
+    entryNames.sort((a, b) =>
+        path.posix.basename(a).localeCompare(path.posix.basename(b), undefined, { numeric: true }),
+    );
+
+    const cbzEntries = new Map<string, string>();
+    const pages: string[] = [];
+    for (const entryName of entryNames) {
+        const base = path.posix.basename(entryName);
+        if (!cbzEntries.has(base)) {
+            cbzEntries.set(base, entryName);
+            pages.push(base);
+        }
+    }
+
+    let meta: CbzMetaFallback | null = null;
+    if (comicInfoEntryName && extracted[comicInfoEntryName]) {
+        const xml = new TextDecoder().decode(extracted[comicInfoEntryName]);
+        meta = parseComicInfoXml(xml);
+    }
+
+    return { pages, cbzEntries, meta };
+}
+
 export interface GallerySummary {
     key: string;
     id: number | null;
@@ -140,6 +263,8 @@ export class GalleryEntry {
         public readonly pdfName: string | null,
         public readonly rootDir: string,
         public readonly allowedFiles: Map<string, string>,
+        public readonly cbzPath: string | null = null,
+        public readonly cbzEntries: Map<string, string> = new Map(),
     ) {}
 
     mediaUrl(filename: string | null): string | null {
@@ -204,20 +329,20 @@ export class LibraryIndex {
 
             for (const item of dirItems) {
                 const fullPath = path.join(this.outputDir, item.name);
+                const ext = path.extname(item.name).toLowerCase();
                 if (item.isDirectory()) {
                     const entry = this.scanFolder(fullPath, usedKeys);
                     if (entry) {
                         entries.set(entry.key, entry);
                         if (entry.pdfName) folderPdfNames.add(entry.pdfName);
                     }
-                } else if (
-                    item.isFile() &&
-                    path.extname(item.name).toLowerCase() === '.pdf' &&
-                    fsSync.statSync(fullPath).size > 0
-                ) {
+                } else if (item.isFile() && ext === '.pdf' && fsSync.statSync(fullPath).size > 0) {
                     if (folderPdfNames.has(item.name)) continue;
                     const entry = this.scanFlatPdf(fullPath, rootResolved, usedKeys);
                     entries.set(entry.key, entry);
+                } else if (item.isFile() && ext === '.cbz' && fsSync.statSync(fullPath).size > 0) {
+                    const entry = this.scanFlatCbz(fullPath, rootResolved, usedKeys);
+                    if (entry) entries.set(entry.key, entry);
                 }
             }
         }
@@ -253,8 +378,23 @@ export class LibraryIndex {
 
         const pages = getPageImagesSync(galleryDir);
         const pdfFile = findPdfFile(galleryDir);
-        if (pages.length === 0 && pdfFile === null) {
+        const cbzFile = findCbzFile(galleryDir);
+        if (pages.length === 0 && pdfFile === null && cbzFile === null) {
             return null;
+        }
+
+        let cbzPages: string[] = [];
+        let cbzEntries = new Map<string, string>();
+        let cbzMeta: CbzMetaFallback | null = null;
+        if (pages.length === 0 && cbzFile) {
+            try {
+                const inspected = inspectCbz(cbzFile, Object.keys(info).length === 0);
+                cbzPages = inspected.pages;
+                cbzEntries = inspected.cbzEntries;
+                cbzMeta = inspected.meta;
+            } catch {
+                // Corrupt CBZ archive
+            }
         }
 
         if (
@@ -262,6 +402,7 @@ export class LibraryIndex {
             Number.isInteger(info.pages) &&
             info.pages > 0 &&
             pdfFile === null &&
+            cbzFile === null &&
             pages.length < info.pages
         ) {
             return null;
@@ -284,12 +425,14 @@ export class LibraryIndex {
             japanese: String(rawTitle.japanese ?? '').trim(),
             pretty: String(rawTitle.pretty ?? '').trim(),
         };
-        const displayTitle = title.pretty || title.english || title.japanese || fallback;
+        const displayTitle =
+            title.pretty || title.english || title.japanese || cbzMeta?.title || fallback;
         if (!title.english && !title.pretty) {
-            title.english = fallback;
+            title.english = cbzMeta?.title || fallback;
         }
 
         const coverFile = findCoverFile(galleryDir, info, pages);
+        const coverName = coverFile ? path.basename(coverFile) : (cbzPages[0] ?? null);
         const downloadedAt = String(info.downloaded_at ?? '').trim() || mtimeIso(galleryDir);
 
         const rootResolved = path.resolve(galleryDir);
@@ -304,32 +447,40 @@ export class LibraryIndex {
             allowedFiles.set(path.basename(pdfFile), path.resolve(pdfFile));
         }
 
+        const effectivePages = pages.length > 0 ? pages.map((p) => path.basename(p)) : cbzPages;
         const pageCount =
-            pages.length > 0
-                ? pages.length
+            effectivePages.length > 0
+                ? effectivePages.length
                 : typeof info.pages === 'number' && Number.isInteger(info.pages)
                   ? info.pages
                   : 0;
+
+        const artists = strList(info.artists);
+        const parodies = strList(info.parodies);
+        const languages = strList(info.languages);
+        const tags = strList(info.tags);
 
         return new GalleryEntry(
             key,
             gid,
             title,
             displayTitle,
-            strList(info.artists),
-            strList(info.parodies),
+            artists.length > 0 ? artists : (cbzMeta?.artists ?? []),
+            parodies.length > 0 ? parodies : (cbzMeta?.parodies ?? []),
             strList(info.characters),
             strList(info.groups),
-            strList(info.languages),
+            languages.length > 0 ? languages : (cbzMeta?.languages ?? []),
             strList(info.categories),
-            strList(info.tags),
+            tags.length > 0 ? tags : (cbzMeta?.tags ?? []),
             pageCount,
             downloadedAt,
-            pages.map((p) => path.basename(p)),
-            coverFile ? path.basename(coverFile) : null,
+            effectivePages,
+            coverName,
             pdfFile ? path.basename(pdfFile) : null,
             rootResolved,
             allowedFiles,
+            cbzFile ? path.resolve(cbzFile) : null,
+            cbzEntries,
         );
     }
 
@@ -363,6 +514,48 @@ export class LibraryIndex {
             fileName,
             rootResolved,
             new Map([[fileName, path.resolve(pdfFile)]]),
+        );
+    }
+
+    private scanFlatCbz(
+        cbzFile: string,
+        rootResolved: string,
+        usedKeys: Set<string>,
+    ): GalleryEntry | null {
+        let inspected: ReturnType<typeof inspectCbz>;
+        try {
+            inspected = inspectCbz(cbzFile, true);
+        } catch {
+            return null;
+        }
+        if (inspected.pages.length === 0) return null;
+
+        const stem = path.basename(cbzFile, path.extname(cbzFile));
+        const gid = inspected.meta?.id ?? extractIdFromName(stem);
+        const key = makeUniqueKey(gid, stem, usedKeys);
+        const displayTitle = inspected.meta?.title || fallbackTitle(stem);
+
+        return new GalleryEntry(
+            key,
+            gid,
+            { english: displayTitle, japanese: '', pretty: displayTitle },
+            displayTitle,
+            inspected.meta?.artists ?? [],
+            inspected.meta?.parodies ?? [],
+            [],
+            [],
+            inspected.meta?.languages ?? [],
+            ['cbz'],
+            inspected.meta?.tags ?? [],
+            inspected.pages.length,
+            mtimeIso(cbzFile),
+            inspected.pages,
+            inspected.pages[0] ?? null,
+            null,
+            rootResolved,
+            new Map(),
+            path.resolve(cbzFile),
+            inspected.cbzEntries,
         );
     }
 

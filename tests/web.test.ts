@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
+import { buildCbzFromImages } from '../src/cbz.js';
 import { LibraryIndex } from '../src/web/library.js';
 import { createWebServer, isLoopbackAddress } from '../src/web/server.js';
 import { loadWebState, updateWebState } from '../src/web/state.js';
@@ -148,6 +149,64 @@ describe('Web server HTTP API and security', () => {
 
         const missing = await fetch(`${base}/api/galleries/does-not-exist`);
         assert.equal(missing.status, 404);
+    });
+
+    it('indexes flat CBZ archives with ComicInfo.xml metadata and streams pages', async () => {
+        const root = await makeTmpDir();
+        const downloadsDir = path.join(root, 'downloads');
+        const tmpImgs = path.join(root, 'imgs');
+        await fs.mkdir(downloadsDir, { recursive: true });
+        await fs.mkdir(tmpImgs, { recursive: true });
+
+        const p1 = path.join(tmpImgs, '001.jpg');
+        const p2 = path.join(tmpImgs, '002.png');
+        await fs.writeFile(p1, 'cbz-page-1');
+        await fs.writeFile(p2, 'cbz-page-2');
+
+        const cbzPath = path.join(downloadsDir, '[777] Archive Demo.cbz');
+        await buildCbzFromImages([p1, p2], cbzPath, {
+            id: 777,
+            media_id: '123',
+            title: { english: 'Archive Demo', japanese: '', pretty: 'Archive Demo' },
+            artists: ['Artist A'],
+            parodies: ['Original'],
+            characters: [],
+            groups: [],
+            languages: ['english'],
+            categories: ['doujinshi'],
+            tags: ['tag-x'],
+            pages: 2,
+            cover: 'cover.jpg',
+            downloaded_at: '2026-12-06T00:00:00.000Z',
+        });
+
+        const { server } = createWebServer({
+            outputDir: downloadsDir,
+            statePath: path.join(root, '.nh_dl_web.json'),
+        });
+        activeServers.push(server);
+
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const port = (server.address() as AddressInfo).port;
+        const base = `http://127.0.0.1:${port}`;
+
+        const detailRes = await fetch(`${base}/api/galleries/777`);
+        assert.equal(detailRes.status, 200);
+        const detail = (await detailRes.json()) as {
+            display_title: string;
+            artists: string[];
+            tags: string[];
+            page_count: number;
+            pages: Array<{ url: string }>;
+        };
+        assert.equal(detail.display_title, 'Archive Demo');
+        assert.deepEqual(detail.artists, ['Artist A']);
+        assert.deepEqual(detail.tags, ['tag-x']);
+        assert.equal(detail.page_count, 2);
+
+        const pageRes = await fetch(`${base}${detail.pages[0].url}`);
+        assert.equal(pageRes.status, 200);
+        assert.equal(await pageRes.text(), 'cbz-page-1');
     });
 
     it('enforces PIN via in-page /api/auth cookie and Basic Auth', async () => {

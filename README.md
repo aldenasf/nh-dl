@@ -93,7 +93,7 @@ nh-dl fav -o ./downloads --full-sync
 
 Starts the local offline web reader at `http://127.0.0.1:17013` (using the last folder configured in the UI unless `-o` is explicitly passed).
 
-> **Note:** `serve` indexes downloaded image galleries and `.pdf` files (both inside folders and flat). `.cbz` archives are not currently indexed by the web reader.
+> **Note:** `serve` indexes downloaded image galleries, `.pdf` files, and `.cbz` archives (both inside folders and flat).
 
 ```bash
 nh-dl serve

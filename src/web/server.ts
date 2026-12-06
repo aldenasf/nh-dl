@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
+import { unzipSync } from 'fflate';
 import { printInfo, printSuccess, printWarning } from '../ui.js';
 import { LibraryIndex } from './library.js';
 import { loadWebState, updateWebState, WEB_STATE_FILE } from './state.js';
@@ -431,17 +432,42 @@ export function createWebServer(options: WebServerOptions): {
                 }
 
                 const target = entry.allowedFiles.get(filename);
-                if (!target) {
-                    sendText(res, 404, 'File not found');
+                if (target) {
+                    const resolved = path.resolve(target);
+                    if (!isWithinRoot(entry.rootDir, resolved)) {
+                        sendText(res, 403, 'Forbidden');
+                        return;
+                    }
+                    serveFile(req, res, resolved, 'public, max-age=86400');
                     return;
                 }
 
-                const resolved = path.resolve(target);
-                if (!isWithinRoot(entry.rootDir, resolved)) {
-                    sendText(res, 403, 'Forbidden');
+                const zipEntryName = entry.cbzEntries.get(filename);
+                if (entry.cbzPath && zipEntryName) {
+                    const resolvedCbz = path.resolve(entry.cbzPath);
+                    if (!isWithinRoot(entry.rootDir, resolvedCbz)) {
+                        sendText(res, 403, 'Forbidden');
+                        return;
+                    }
+                    const archiveBytes = new Uint8Array(await fs.readFile(resolvedCbz));
+                    const extracted = unzipSync(archiveBytes, {
+                        filter: (f) => f.name === zipEntryName,
+                    });
+                    const pageBytes = extracted[zipEntryName];
+                    if (!pageBytes) {
+                        sendText(res, 404, 'File not found');
+                        return;
+                    }
+                    res.writeHead(200, {
+                        'Content-Type': getMimeType(filename),
+                        'Content-Length': pageBytes.byteLength,
+                        'Cache-Control': 'public, max-age=86400',
+                    });
+                    res.end(Buffer.from(pageBytes));
                     return;
                 }
-                serveFile(req, res, resolved, 'public, max-age=86400');
+
+                sendText(res, 404, 'File not found');
                 return;
             }
 
