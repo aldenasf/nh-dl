@@ -521,6 +521,10 @@ export class LibraryIndex {
         const displayTitle = fallbackTitle(stem);
         const pageCount = countPdfPagesSync(pdfFile);
         const coverFile = findFlatCoverFile(rootResolved, stem);
+        // Fall back to an on-demand page-1 image extracted by the media handler. The
+        // synthetic name is preferred whenever a sidecar cover is absent because the
+        // sync page-count check cannot see pages stored in compressed object streams.
+        const coverName = coverFile ? path.basename(coverFile) : `${stem}.cover.img`;
 
         const allowedFiles = new Map<string, string>([[fileName, path.resolve(pdfFile)]]);
         if (coverFile) {
@@ -542,7 +546,7 @@ export class LibraryIndex {
             pageCount,
             mtimeIso(pdfFile),
             [],
-            coverFile ? path.basename(coverFile) : null,
+            coverName,
             fileName,
             rootResolved,
             allowedFiles,

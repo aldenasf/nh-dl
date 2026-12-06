@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import { unzipSync } from 'fflate';
+import { PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { printInfo, printSuccess, printWarning } from '../ui.js';
 import { LibraryIndex } from './library.js';
 import { loadWebState, updateWebState, WEB_STATE_FILE } from './state.js';
@@ -81,6 +82,43 @@ async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, u
         return null;
     }
     return parsed as Record<string, unknown>;
+}
+
+async function extractFirstPdfImage(
+    pdfPath: string,
+): Promise<{ bytes: Uint8Array; mime: string } | null> {
+    try {
+        const pdfBytes = await fs.readFile(pdfPath);
+        const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+        const pages = doc.getPages();
+        if (pages.length === 0) return null;
+
+        const resourcesObj = pages[0].node.get(PDFName.of('Resources'));
+        const resources = doc.context.lookup(resourcesObj);
+        if (!(resources instanceof PDFDict)) return null;
+
+        const xObjects = resources.lookupMaybe(PDFName.of('XObject'), PDFDict);
+        if (!xObjects) return null;
+
+        for (const [, value] of xObjects.entries()) {
+            const obj = doc.context.lookup(value);
+            if (!(obj instanceof PDFRawStream)) continue;
+            if (obj.dict.get(PDFName.of('Subtype')) !== PDFName.of('Image')) continue;
+
+            const filter = obj.dict.get(PDFName.of('Filter'));
+            const filterName = filter?.toString() ?? '';
+            if (filterName.includes('DCTDecode')) {
+                return { bytes: obj.contents, mime: 'image/jpeg' };
+            }
+            if (filterName.includes('FlateDecode')) {
+                return { bytes: obj.contents, mime: 'image/png' };
+            }
+            return { bytes: obj.contents, mime: 'application/octet-stream' };
+        }
+    } catch {
+        // Fallback to placeholder in UI if PDF has no extractable image stream
+    }
+    return null;
 }
 
 function serveFile(
@@ -463,6 +501,31 @@ export function createWebServer(options: WebServerOptions): {
                         return;
                     }
                     serveFile(req, res, resolved, 'public, max-age=86400');
+                    return;
+                }
+
+                if (entry.pdfName && filename.endsWith('.cover.img')) {
+                    const pdfTarget = entry.allowedFiles.get(entry.pdfName);
+                    if (!pdfTarget) {
+                        sendText(res, 404, 'File not found');
+                        return;
+                    }
+                    const resolvedPdf = path.resolve(pdfTarget);
+                    if (!isWithinRoot(entry.rootDir, resolvedPdf)) {
+                        sendText(res, 403, 'Forbidden');
+                        return;
+                    }
+                    const extracted = await extractFirstPdfImage(resolvedPdf);
+                    if (extracted) {
+                        res.writeHead(200, {
+                            'Content-Type': extracted.mime,
+                            'Content-Length': extracted.bytes.byteLength,
+                            'Cache-Control': 'public, max-age=86400',
+                        });
+                        res.end(Buffer.from(extracted.bytes));
+                        return;
+                    }
+                    sendText(res, 404, 'File not found');
                     return;
                 }
 

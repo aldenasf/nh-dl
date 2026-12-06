@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
+import { PDFDocument } from 'pdf-lib';
 import { buildCbzFromImages } from '../src/cbz.js';
 import { LibraryIndex } from '../src/web/library.js';
 import { createWebServer, isLoopbackAddress } from '../src/web/server.js';
@@ -213,6 +214,49 @@ describe('Web server HTTP API and security', () => {
         const pageRes = await fetch(`${base}${detail.pages[0].url}`);
         assert.equal(pageRes.status, 200);
         assert.equal(await pageRes.text(), 'cbz-page-1');
+    });
+
+    it('extracts page 1 cover image from a flat PDF on demand', async () => {
+        const root = await makeTmpDir();
+        const jpeg = new Uint8Array(
+            Buffer.from(
+                '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==',
+                'base64',
+            ),
+        );
+        const doc = await PDFDocument.create();
+        const img = await doc.embedJpg(jpeg);
+        const page = doc.addPage([10, 10]);
+        page.drawImage(img, { x: 0, y: 0, width: 10, height: 10 });
+        const pdfBytes = await doc.save();
+        await fs.writeFile(path.join(root, '[444] Extracted.pdf'), pdfBytes);
+
+        const { server } = createWebServer({
+            outputDir: root,
+            statePath: path.join(root, '.nh_dl_web.json'),
+        });
+        activeServers.push(server);
+
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const port = (server.address() as AddressInfo).port;
+        const base = `http://127.0.0.1:${port}`;
+
+        const listRes = await fetch(`${base}/api/galleries`);
+        const listJson = (await listRes.json()) as {
+            galleries: Array<{ key: string; cover_url: string | null; page_count: number }>;
+        };
+        const entry = listJson.galleries.find((g) => g.key === '444');
+        assert.ok(entry);
+        assert.equal(
+            entry.cover_url,
+            `/media/444/${encodeURIComponent('[444] Extracted.cover.img')}`,
+        );
+
+        const coverRes = await fetch(`${base}${entry.cover_url}`);
+        assert.equal(coverRes.status, 200);
+        assert.equal(coverRes.headers.get('content-type'), 'image/jpeg');
+        const coverBytes = new Uint8Array(await coverRes.arrayBuffer());
+        assert.deepEqual(Array.from(coverBytes.slice(0, 3)), [0xff, 0xd8, 0xff]);
     });
 
     it('streams library-updated SSE events on /api/events', async () => {

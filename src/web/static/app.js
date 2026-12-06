@@ -619,6 +619,15 @@
       img.src = g.cover_url;
       img.alt = cardTitle;
       img.loading = "lazy";
+      if (g.cover_url.endsWith(".cover.img")) {
+        img.addEventListener(
+          "error",
+          () => {
+            img.replaceWith(renderPdfPlaceholder(g));
+          },
+          { once: true },
+        );
+      }
       coverWrap.appendChild(img);
     } else {
       coverWrap.appendChild(renderPdfPlaceholder(g));
@@ -926,6 +935,15 @@
       const img = el("img");
       img.src = detail.cover_url;
       img.alt = detail.display_title;
+      if (detail.cover_url.endsWith(".cover.img")) {
+        img.addEventListener(
+          "error",
+          () => {
+            img.replaceWith(renderPdfPlaceholder(detail));
+          },
+          { once: true },
+        );
+      }
       coverLink.appendChild(img);
     } else {
       coverLink.appendChild(renderPdfPlaceholder(detail));
