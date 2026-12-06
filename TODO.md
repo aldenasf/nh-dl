@@ -30,6 +30,8 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - Sorting currently uses `localeCompare` without `{ numeric: true }`, which orders non-zero-padded external galleries (e.g., `1.jpg`, `2.jpg`, `10.jpg`) incorrectly.
 - [ ] **Improve flat `.pdf` metadata and cover thumbnails (`src/web/library.ts`, `src/web/static/app.js`)**
   - Flat `.pdf` files currently display a generic `PDF` placeholder and `0` page count because no `info.json` or cover image is saved in `--flat` archive-only mode.
+- [ ] In-browser PDF reader
+- [ ] "PDF" tag in card preview
 
 ## Downloader & CLI Improvements
 
@@ -42,3 +44,4 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 - [ ] **Clean up unused `isGalleryComplete` helper (`src/storage.ts`)**
   - `isGalleryComplete` is unused dead code and does not support `--flat` mode; either remove it or wire it into `downloadGallery` with `flat` support.
 - [ ] Ability to return to menu
+- [ ] Handle 429 Rate Limit from nhentai in terminal
