@@ -104,6 +104,30 @@ function findPdfFile(galleryDir: string): string | null {
     return null;
 }
 
+function countPdfPagesSync(pdfFile: string): number {
+    try {
+        const raw = fsSync.readFileSync(pdfFile, 'latin1');
+        const matches = raw.match(/\/Type\s*\/Page\b(?!s)/g);
+        return matches ? matches.length : 0;
+    } catch {
+        return 0;
+    }
+}
+
+function findFlatCoverFile(rootDir: string, stem: string): string | null {
+    for (const ext of ['.jpg', '.jpeg', '.png', '.webp']) {
+        const candidate = path.join(rootDir, `${stem}${ext}`);
+        try {
+            if (fsSync.statSync(candidate).isFile()) {
+                return candidate;
+            }
+        } catch {
+            // Continue checking
+        }
+    }
+    return null;
+}
+
 function findCbzFile(galleryDir: string): string | null {
     const dirName = path.basename(galleryDir);
     const preferred = getCbzPath(galleryDir, dirName);
@@ -495,6 +519,13 @@ export class LibraryIndex {
         const gid = extractIdFromName(stem);
         const key = makeUniqueKey(gid, stem, usedKeys);
         const displayTitle = fallbackTitle(stem);
+        const pageCount = countPdfPagesSync(pdfFile);
+        const coverFile = findFlatCoverFile(rootResolved, stem);
+
+        const allowedFiles = new Map<string, string>([[fileName, path.resolve(pdfFile)]]);
+        if (coverFile) {
+            allowedFiles.set(path.basename(coverFile), path.resolve(coverFile));
+        }
 
         return new GalleryEntry(
             key,
@@ -508,13 +539,13 @@ export class LibraryIndex {
             [],
             ['pdf'],
             [],
-            0,
+            pageCount,
             mtimeIso(pdfFile),
             [],
-            null,
+            coverFile ? path.basename(coverFile) : null,
             fileName,
             rootResolved,
-            new Map([[fileName, path.resolve(pdfFile)]]),
+            allowedFiles,
         );
     }
 

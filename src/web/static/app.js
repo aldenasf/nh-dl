@@ -599,6 +599,14 @@
     return el("span", "card-flag-text", lang.slice(0, 2).toUpperCase());
   }
 
+  function renderPdfPlaceholder(g) {
+    const ph = el("div", "pdf-placeholder");
+    ph.appendChild(el("span", "", "PDF"));
+    if (g.id) ph.appendChild(el("small", "", `#${g.id}`));
+    if (g.page_count > 0) ph.appendChild(el("small", "", `${g.page_count} pages`));
+    return ph;
+  }
+
   function renderGalleryCard(g) {
     const card = el("a", "gallery-card");
     card.href = `#/g/${encodeURIComponent(g.key)}`;
@@ -613,9 +621,7 @@
       img.loading = "lazy";
       coverWrap.appendChild(img);
     } else {
-      const ph = el("div", "pdf-placeholder");
-      ph.appendChild(el("span", "", "PDF"));
-      coverWrap.appendChild(ph);
+      coverWrap.appendChild(renderPdfPlaceholder(g));
     }
 
     if (bookmarkSet().has(g.key)) {
@@ -922,9 +928,7 @@
       img.alt = detail.display_title;
       coverLink.appendChild(img);
     } else {
-      const ph = el("div", "pdf-placeholder");
-      ph.appendChild(el("span", "", "PDF"));
-      coverLink.appendChild(ph);
+      coverLink.appendChild(renderPdfPlaceholder(detail));
     }
     box.appendChild(coverLink);
 

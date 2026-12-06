@@ -49,7 +49,11 @@ describe('LibraryIndex and WebReaderState', () => {
         await fs.mkdir(g2);
         await fs.writeFile(path.join(g2, '001.png'), 'page1');
 
-        await fs.writeFile(path.join(dir, '[999] Flat.pdf'), '%PDF-1.4');
+        await fs.writeFile(
+            path.join(dir, '[999] Flat.pdf'),
+            '%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n2 0 obj << /Type /Page >> endobj\n',
+        );
+        await fs.writeFile(path.join(dir, '[999] Flat.jpg'), 'flat-cover');
 
         const incomplete = path.join(dir, '[888] Incomplete');
         await fs.mkdir(incomplete);
@@ -68,6 +72,8 @@ describe('LibraryIndex and WebReaderState', () => {
         assert.ok(lib.get('999'));
         assert.equal(lib.get('101')?.displayTitle, 'Duplicate');
         assert.equal(lib.get('101-2')?.displayTitle, 'First Pretty');
+        assert.equal(lib.get('999')?.pageCount, 2);
+        assert.equal(lib.get('999')?.coverName, '[999] Flat.jpg');
     });
 
     it('recovers from corrupt state and updates bookmarks, progress, and starred history', async () => {
