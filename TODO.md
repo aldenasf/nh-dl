@@ -4,9 +4,9 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 
 ## Bugs
 
-- [ ] **Pass `--pin` / `--auth` through on `favorites` command (`src/cli.ts`)**
+- [x] **Pass `--pin` / `--auth` through on `favorites` command (`src/cli.ts`)**
   - `addWebOptions(favCmd, true)` registers `--pin` and `--auth`, but `favCmd.action` omits `pin: resolved.pin` when building `CliConfig`. Add `pin: resolved.pin` and remove the `(download and search)` caveat from `README.md`.
-- [ ] **Fix outdated `--setup-fast-pdf` messages in `src/pdf.ts`**
+- [x] **Fix outdated `--setup-fast-pdf` messages in `src/pdf.ts`**
   - `DEFAULT_WASM_PDF_WARNING`, `resolvePdfEngine`, and `embedImageIntoPdf` instruct users to run `nh-dl --setup-fast-pdf`, which fails because `setup-fast-pdf` is a subcommand alias (`nh-dl setup --fast-pdf` or `nh-dl setup-fast-pdf`), not a flag.
 - [ ] **Remove or implement the `Browse…` folder button in Web UI Settings (`src/web/static/app.js`, `src/web/server.ts`)**
   - The Settings view renders a `Browse…` button calling `POST /api/browse-folder`, which is hardcoded to return `501` (`Folder picker unavailable in CLI web server`). Either hide/remove the button or add a real folder picker / directory browser endpoint.

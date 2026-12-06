@@ -462,7 +462,10 @@ describe('PDF builder (WASM WebP + PNG)', () => {
     });
 
     it('rejects native engine when sharp is unavailable', async () => {
-        await assert.rejects(() => resolvePdfEngine('native'), /--setup-fast-pdf/);
+        await assert.rejects(
+            () => resolvePdfEngine('native', async () => null),
+            /nh-dl setup --fast-pdf/,
+        );
     });
 });
 

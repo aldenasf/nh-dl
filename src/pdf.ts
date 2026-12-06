@@ -11,7 +11,7 @@ import { PDFDocument, type PDFImage } from 'pdf-lib';
 import type { PdfEngineChoice } from './types.js';
 
 export const DEFAULT_WASM_PDF_WARNING =
-    'Warning: Default WASM PDF engine can be slow on large .webp galleries. Run "nh-dl --setup-fast-pdf" to enable the faster native sharp engine.';
+    'Warning: Default WASM PDF engine can be slow on large .webp galleries. Run "nh-dl setup --fast-pdf" to enable the faster native sharp engine.';
 
 export function getNativeCacheDir(): string {
     return path.join(os.homedir(), '.nh-dl', 'native');
@@ -87,13 +87,14 @@ export async function isFastPdfAvailable(): Promise<boolean> {
 
 export async function resolvePdfEngine(
     choice: PdfEngineChoice = 'auto',
+    loadSharp: () => Promise<SharpFn | null> = tryLoadSharp,
 ): Promise<'sharp' | 'wasm'> {
     if (choice === 'wasm') return 'wasm';
-    const sharpFn = await tryLoadSharp();
+    const sharpFn = await loadSharp();
     if (choice === 'native') {
         if (!sharpFn) {
             throw new Error(
-                'Native sharp engine requested (--pdf-engine native) but sharp is not installed. Run "nh-dl --setup-fast-pdf" first.',
+                'Native sharp engine requested (--pdf-engine native) but sharp is not installed. Run "nh-dl setup --fast-pdf" first.',
             );
         }
         return 'sharp';
@@ -222,7 +223,7 @@ async function embedImageIntoPdf(
     }
 
     throw new Error(
-        `Unsupported image format "${ext}" for pure-JS PDF engine. Run "nh-dl --setup-fast-pdf" to enable sharp.`,
+        `Unsupported image format "${ext}" for pure-JS PDF engine. Run "nh-dl setup --fast-pdf" to enable sharp.`,
     );
 }
 
