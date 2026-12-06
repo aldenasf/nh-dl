@@ -1,0 +1,218 @@
+# nh-dl
+
+CLI batch downloader and local offline web reader for nhentai galleries. Requires Node.js >= 20.12.0.
+
+## Features
+
+- **Flexible batch downloads:** Accepts gallery codes, URLs, comma-separated lists, text files, search queries, or authenticated account favorites.
+- **Multiple output formats:** Save page images, `.pdf`, `.cbz` (with `ComicInfo.xml`), or any combination, with optional `--flat` archive output.
+- **Resilient networking:** Built-in Cloudflare DNS-over-HTTPS (`1.1.1.1`) for `*.nhentai.net` (bypasses ISP DNS blocks), automatic CDN mirror rotation, 404 extension fallback, local fast-skip/resume, and clean `Ctrl+C` temporary file cleanup.
+- **Offline web reader:** Built-in dark-themed SPA with live tag/artist filtering, advanced search syntax, bookmarks, reading progress, vertical/single-page modes, image censor modes, and optional LAN sharing with PIN protection.
+
+## Quick Start
+
+```bash
+# Interactive mode
+npx nh-dl
+
+# Download by code or file
+npx nh-dl 177013
+npx nh-dl favorites.txt
+npx nh-dl codes.txt -f pdf,cbz
+
+# Search and download
+npx nh-dl search "language:english" --limit 10
+
+# Sync or export user favorites
+npx nh-dl favorites
+npx nh-dl favorites --export favorites.txt
+
+# Open the offline web reader
+npx nh-dl serve
+npx nh-dl serve --expose --pin 1234
+```
+
+Also works with `pnpm dlx nh-dl`, `yarn dlx nh-dl`, `bunx nh-dl`, or globally via `npm i -g nh-dl` (`nh-dl [command] [...flags]`).
+
+## Commands
+
+| Command | Alias | Description |
+| :--- | :--- | :--- |
+| `download [source...]` | `dl` | Download galleries from codes, URLs, or text files (default command) |
+| `search <query>` | | Search nhentai galleries and download matching results |
+| `favorites` | `fav` | Download or export your authenticated nhentai favorites |
+| `serve` | | Launch the local offline web reader for downloaded galleries |
+| `setup` | `setup-fast-pdf` | Save default API key/token and install optional native `sharp` PDF engine |
+
+## Command Reference
+
+### `download [source...]` (default)
+
+Accepts gallery IDs, full URLs, comma-separated lists, or text files (one entry per line, `#` for inline or full-line comments; see `codes.txt.example`). Also accepts all [Shared Flags](#shared-flags).
+
+```bash
+nh-dl 177013
+nh-dl codes.txt -f pdf,cbz
+nh-dl download 177013,228922 -o ./downloads -f image,pdf -j 8
+nh-dl --last
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `-i, --input <source>` | Path to codes file or comma-separated codes/URLs |
+| `-c, --codes <source>` | Alias for `--input` |
+
+### `search <query>`
+
+Also accepts all [Shared Flags](#shared-flags).
+
+```bash
+nh-dl search "language:english" --sort popular --limit 10 -f cbz
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--sort <order>` | Sort order: `date` (default), `popular`, `popular-today`, `popular-week` |
+| `--limit <num>` | Maximum number of galleries to download |
+
+### `favorites` (`fav`)
+
+Requires authentication via `--api-key`, `--token`, `.env`, or `nh-dl setup`. When downloading, syncing stops automatically once it hits a page where all galleries already exist locally unless `--full-sync` is passed. Using `--export` always fetches all favorite pages. Also accepts all [Shared Flags](#shared-flags).
+
+```bash
+nh-dl favorites --export favorites.txt
+nh-dl fav -o ./downloads --full-sync
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--export <file>` | Export all favorite IDs to a `.txt` file instead of downloading |
+| `--full-sync` | Fetch all favorite pages instead of stopping at already-downloaded ones |
+
+### `serve`
+
+Starts the local offline web reader at `http://127.0.0.1:17013` (using the last folder configured in the UI unless `-o` is explicitly passed).
+
+> **Note:** `serve` indexes downloaded image galleries and `.pdf` files (both inside folders and flat). `.cbz` archives are not currently indexed by the web reader.
+
+```bash
+nh-dl serve
+nh-dl serve -o ./downloads --port 8080
+nh-dl serve --expose --pin 1234
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `-o, --output <dir>` | Library directory (default: `./downloads`) |
+| `--port <port>` | Server port (default: `17013`) |
+| `--host <addr>` | Bind address (default: `127.0.0.1`) |
+| `--expose` | Bind `0.0.0.0` to expose the reader over your local network |
+| `--pin <pin>` | Require a PIN/password to access the web reader |
+| `--auth <pin>` | Alias for `--pin` |
+
+### `setup` (`setup-fast-pdf`)
+
+Run without flags for interactive prompts, or pass flags directly. By default, PDF generation uses a portable pure-JS/WASM decoder which requires no native binaries but can be slow on large `.webp` galleries. Installing `--fast-pdf` adds `sharp` (~30 MB) into `~/.nh-dl/native` for faster PDF conversion.
+
+```bash
+nh-dl setup
+nh-dl setup --api-key YOUR_KEY --fast-pdf
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--api-key <key>` | Save default nhentai API key to `~/.nh-dl/config.json` |
+| `--token <token>` | Save default nhentai `access_token` to `~/.nh-dl/config.json` |
+| `--fast-pdf` | Install optional native `sharp` engine into `~/.nh-dl/native` |
+
+## Shared Flags
+
+### Download Flags (`download`, `search`, `favorites`)
+
+| Flag | Description |
+| :--- | :--- |
+| `-o, --output <dir>` | Output directory (default: `./downloads`) |
+| `-n, --folder-name <scheme>` | Folder naming strategy: `both` (`[code] title`, default), `title`, `code` |
+| `-f, --format <formats>` | Comma-separated output formats: `image`, `pdf`, `cbz` (default: `image`) |
+| `--flat` | Save `.pdf`/`.cbz` directly in output directory without subfolders |
+| `-j, --concurrency <num>` | Concurrent page downloads (default: `5`) |
+| `--last` | Reuse last saved settings from `.nh_dl.json` (also restores last input on `download`) |
+| `--no-info` | Skip saving `info.json` (and omit `ComicInfo.xml` from `.cbz`) |
+| `--pdf-engine <engine>` | PDF image engine: `auto` (use `sharp` if installed, else `wasm`; default), `wasm`, `native` |
+| `--token <token>` | nhentai `access_token` |
+| `--api-key <key>` | nhentai API key |
+
+### Web Reader Flags (`download`, `search`, `favorites`)
+
+| Flag | Description |
+| :--- | :--- |
+| `--serve` | Launch the local web reader while downloading (auto-rescans as galleries finish) |
+| `--port <port>` | Port for local web reader (default: `17013`) |
+| `--host <addr>` | Bind address for web reader (default: `127.0.0.1`) |
+| `--expose` | Expose web reader to local network (`0.0.0.0`) |
+| `--pin <pin>` | Require a PIN/password to access the web reader (`download` and `search`) |
+| `--auth <pin>` | Alias for `--pin` |
+
+## Authentication & Configuration
+
+Credentials are resolved in the following order:
+
+1. CLI flags (`--api-key`, `--token`)
+2. Environment variables / `.env` (`NHENTAI_API_KEY`, `NHENTAI_TOKEN`, `NHENTAI_SESSION_ID`; see `.env.example`)
+3. Saved config in `~/.nh-dl/config.json` (via `nh-dl setup`)
+
+### Local Files
+
+- `~/.nh-dl/config.json`: Saved default API key and access token.
+- `~/.nh-dl/native/`: Optional `sharp` installation for fast `.webp` to PDF conversion.
+- `.nh_dl.json`: Last-used CLI download flags and input (used by `--last` and interactive mode).
+- `.nh_dl_web.json`: Web reader state (library directory, bookmarks, page progress, reader settings, censor mode, search history).
+- `failed_codes.txt`: Written in the working directory if any galleries fail during a batch run.
+
+## Web Reader Reference
+
+The local web reader provides a filterable library grid, Tags and Artists directories, a Random gallery picker, local bookmarks and reading progress, vertical strip and single-page reading modes, configurable zoom/scroll speed, and an image visibility toggle (`Show Images`, `Censor (Hover)`, `Fully Censor`).
+
+### Search Syntax
+
+The web reader search bar supports space-separated terms, `-` negation, autocomplete suggestions, saved/starred searches, and quoted phrases:
+
+| Query | Filter |
+| :--- | :--- |
+| `tag:vanilla`, `-tag:yaoi` | Include or exclude tag |
+| `artist:"name"` | Filter by artist |
+| `parody:"name"` | Filter by parody |
+| `character:"name"` | Filter by character |
+| `group:"name"` | Filter by group |
+| `language:english`, `lang:japanese` | Filter by language |
+| `category:doujinshi` | Filter by category |
+| `title:"text"`, `jtitle:"text"` | Match English/pretty title or Japanese title |
+| `pages:20`, `pages:10-30`, `pages:>=50` | Exact, range, or comparison (`>`, `<`, `>=`, `<=`, `=`) page count |
+| `uploaded:7d` | Downloaded within the last `N` days |
+| `#177013` | Exact gallery ID |
+
+### Keyboard Shortcuts
+
+| Key | Action |
+| :--- | :--- |
+| `A` / `Left` | Previous page (`Shift` skips 5 pages) |
+| `D` / `Right` | Next page (`Shift` skips 5 pages) |
+| `W` / `Up` | Scroll up (`Shift` scrolls faster) |
+| `S` / `Down` | Scroll down (`Shift` scrolls faster) |
+| `F` | Toggle fit width / fit height |
+| `+` / `-` | Zoom in / out (100% to 300%) |
+| `Esc` | Close modal or return to gallery info |
+
+## Development
+
+```bash
+npm install
+npm run lint
+npm run format
+npm run build
+npm test
+```
+
+## License
+
+MIT
