@@ -33,19 +33,19 @@ export function printBanner(subtitle?: string): void {
 }
 
 export function printInfo(text: string): void {
-  console.log(`${chalk.cyan('ℹ')} ${text}`);
+  console.log(`${chalk.cyan('›')} ${text}`);
 }
 
 export function printSuccess(text: string): void {
-  console.log(`${chalk.green('✔')} ${text}`);
+  console.log(`${chalk.green('✓')} ${text}`);
 }
 
 export function printWarning(text: string): void {
-  console.log(`${chalk.yellow('⚠')} ${text}`);
+  console.log(`${chalk.yellow('!')} ${text}`);
 }
 
 export function printError(text: string): void {
-  console.error(`${chalk.bold.red('✖')} ${text}`);
+  console.error(`${chalk.bold.red('×')} ${text}`);
 }
 
 export function printRule(title = ''): void {
@@ -83,31 +83,39 @@ export class BatchLogBuffer {
     const width = cols ?? getTerminalWidth();
     const maxWidth = Math.max(40, width) - 2;
 
+    const cleanDetail = entry.detail.replace(`-> [${entry.code}] `, '-> ');
+
     if (entry.kind === 'skip') {
-      const plainPrefix = `↷ [${entry.index}/${entry.total}] ${entry.code} `;
+      const plainPrefix = `↷ [${entry.index}/${entry.total}] [${entry.code}] `;
       const avail = Math.max(8, maxWidth - plainPrefix.length);
-      const detail = BatchLogBuffer.truncate(entry.detail, avail);
-      return `${chalk.dim(`↷ [${entry.index}/${entry.total}]`)} ${chalk.cyan(String(entry.code))} ${chalk.dim(detail)}`;
+      const detail = BatchLogBuffer.truncate(cleanDetail, avail);
+      return `${chalk.dim(`↷ [${entry.index}/${entry.total}]`)} ${chalk.cyan(`[${entry.code}]`)} ${chalk.dim(detail)}`;
     }
 
     if (entry.kind === 'error') {
-      const plainPrefix = `✖ [${entry.index}/${entry.total}] [${entry.code}] `;
+      const plainPrefix = `× [${entry.index}/${entry.total}] [${entry.code}] `;
       const avail = Math.max(8, maxWidth - plainPrefix.length);
-      const detail = BatchLogBuffer.truncate(entry.detail, avail);
-      return `${chalk.bold.red('✖')} ${chalk.dim(`[${entry.index}/${entry.total}]`)} ${chalk.red(`[${entry.code}]`)} ${detail}`;
+      const detail = BatchLogBuffer.truncate(cleanDetail, avail);
+      return `${chalk.bold.red('×')} ${chalk.dim(`[${entry.index}/${entry.total}]`)} ${chalk.red(`[${entry.code}]`)} ${detail}`;
     }
 
-    const plainPrefix = `✔ [${entry.index}/${entry.total}] ${entry.code} `;
+    const plainPrefix = `✓ [${entry.index}/${entry.total}] [${entry.code}] `;
     const avail = Math.max(8, maxWidth - plainPrefix.length);
-    const detail = BatchLogBuffer.truncate(entry.detail, avail);
-    return `${chalk.green('✔')} ${chalk.dim(`[${entry.index}/${entry.total}]`)} ${chalk.cyan(String(entry.code))} ${detail}`;
+    const detail = BatchLogBuffer.truncate(cleanDetail, avail);
+    return `${chalk.green('✓')} ${chalk.dim(`[${entry.index}/${entry.total}]`)} ${chalk.cyan(`[${entry.code}]`)} ${detail}`;
   }
+}
+
+function renderSolidBar(progress: number, width: number): string {
+  const clamped = Math.max(0, Math.min(1, progress));
+  const filled = Math.round(clamped * width);
+  return chalk.cyan('█'.repeat(filled)) + chalk.dim('░'.repeat(Math.max(0, width - filled)));
 }
 
 export class ResizeAwareProgress {
   private multiBar: cliProgress.MultiBar | null = null;
-  private batchBar: cliProgress.SingleBar | null = null;
   private galleryBar: cliProgress.SingleBar | null = null;
+  private batchPrefix = '';
   private readonly isTty: boolean;
 
   constructor(_logBuffer?: BatchLogBuffer, _debounceMs = 150, isTtyOverride?: boolean) {
@@ -127,39 +135,43 @@ export class ResizeAwareProgress {
       format: (_options, params, payload: { label?: string; speed?: string }) => {
         const cols = getTerminalWidth();
         const pct = Math.min(100, Math.round(params.progress * 100));
-        const stats = `${params.value}/${params.total} ${pct}%`;
+        const pctStr = pct === 100 ? chalk.green(`${pct}%`) : chalk.cyan(`${pct}%`);
+        const statsPlain = `${params.value}/${params.total} ${pct}%`;
+        const statsStyled = `${params.value}/${params.total} ${pctStr}`;
         const speedPlain = payload?.speed ? ` ${payload.speed}` : '';
         const speed = payload?.speed ? ` ${chalk.dim(payload.speed)}` : '';
         const rawLabel = payload?.label ?? '';
         const plainLabel = stripVTControlCharacters(rawLabel);
 
-        const MAX_LABEL = 30;
+        const MIN_LABEL = 10;
+        const MAX_LABEL = 50;
         const MIN_BAR = 8;
-        const rightPlain = `${stats}${speedPlain}`;
-        const rightStyled = `${stats}${speed}`;
+        const rightPlain = `${statsPlain}${speedPlain}`;
+        const rightStyled = `${statsStyled}${speed}`;
         const rightWidth = Math.max(22, rightPlain.length);
         const rightCol = rightStyled + ' '.repeat(rightWidth - rightPlain.length);
 
-        const avail = cols - (rightWidth + 2);
-        const labelWidth = Math.min(MAX_LABEL, Math.max(8, avail - MIN_BAR));
-        const barSize = Math.max(MIN_BAR, avail - labelWidth);
+        const avail = cols - (rightWidth + 4);
+        const maxLabel = Math.min(MAX_LABEL, Math.max(MIN_LABEL, avail - MIN_BAR));
+        const visibleLabelLen = Math.min(plainLabel.length, maxLabel);
+        const barSize = Math.max(MIN_BAR, avail - visibleLabelLen);
 
         let label: string;
-        if (plainLabel.length > labelWidth) {
-          label = `${plainLabel.slice(0, Math.max(1, labelWidth - 1)).trimEnd()}…`;
-          const visLen = label.length;
-          if (visLen < labelWidth) {
-            label += ' '.repeat(labelWidth - visLen);
+        if (plainLabel.length > maxLabel) {
+          const clipped = `${plainLabel.slice(0, Math.max(1, maxLabel - 1)).trimEnd()}…`;
+          const prefixMatch = clipped.match(/^(\[\d+\/\d+\]\s+)(\[\d+\])(.*)$/);
+          if (prefixMatch) {
+            label = `${chalk.dim(prefixMatch[1])}${chalk.cyan(prefixMatch[2])}${prefixMatch[3]}`;
+          } else {
+            const codeMatch = clipped.match(/^(\[\d+\])(.*)$/);
+            label = codeMatch ? `${chalk.cyan(codeMatch[1])}${codeMatch[2]}` : clipped;
           }
         } else {
-          label = rawLabel + ' '.repeat(labelWidth - plainLabel.length);
+          label = rawLabel;
         }
 
-        const filledLen = Math.round(params.progress * barSize);
-        const bar =
-          chalk.cyan('━'.repeat(filledLen)) +
-          chalk.dim('─'.repeat(Math.max(0, barSize - filledLen)));
-        return `${label} ${bar} ${rightCol}`;
+        const bar = renderSolidBar(params.progress, barSize);
+        return `${chalk.cyan('›')} ${label} ${bar} ${rightCol}`;
       },
     });
   }
@@ -168,25 +180,18 @@ export class ResizeAwareProgress {
     if (this.multiBar) {
       this.multiBar.stop();
       this.multiBar = null;
-      this.batchBar = null;
       this.galleryBar = null;
     }
   }
 
   setBatchProgress(done: number, total: number): void {
-    if (!this.multiBar) return;
-    const payload = { label: chalk.bold.magenta('Batch'), speed: '' };
-    if (!this.batchBar) {
-      this.batchBar = this.multiBar.create(total, done, payload);
-    } else {
-      this.batchBar.setTotal(total);
-      this.batchBar.update(done, payload);
-    }
+    const activeIndex = Math.min(total, done + 1);
+    this.batchPrefix = total > 0 ? chalk.dim(`[${activeIndex}/${total}] `) : '';
   }
 
   setGalleryProgress(label: string, done: number, total: number, speed: string): void {
     if (!this.multiBar) return;
-    const payload = { label, speed };
+    const payload = { label: `${this.batchPrefix}${label}`, speed };
     if (!this.galleryBar) {
       this.galleryBar = this.multiBar.create(total, done, payload);
     } else {
@@ -227,7 +232,7 @@ export class SpinnerStatus {
         process.stdout.write(`\r\x1b[2K${chalk.cyan(frame)} ${this.text}`);
       }, 90);
     } else {
-      console.log(`${chalk.cyan('ℹ')} ${this.text}`);
+      console.log(`${chalk.cyan('›')} ${this.text}`);
     }
   }
 
