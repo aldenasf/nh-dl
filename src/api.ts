@@ -4,6 +4,9 @@ import { type HttpResponseResult, httpsGetBuffer } from './dns.js';
 import type { NormalizedGallery, NormalizedImage, SearchSort } from './types.js';
 
 const BASE_URL = 'https://nhentai.net/api/v2';
+const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
+const DEFAULT_RETRY_MAX_DELAY_MS = 15000;
 
 export class NHentaiApiError extends Error {
     constructor(
@@ -124,16 +127,114 @@ export interface NHentaiClientOptions {
     apiKey?: string;
     baseUrl?: string;
     httpGet?: HttpGetFn;
+
+    maxRetries?: number;
+    retryBaseDelayMs?: number;
+    retryMaxDelayMs?: number;
+    sleep?: (ms: number) => Promise<void>;
+}
+
+function defaultSleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function calculateBackoffMs(
+    attempt: number,
+    baseDelayMs: number,
+    maxDelayMs: number,
+    random: () => number = Math.random,
+): number {
+    const exponential = Math.min(baseDelayMs * 2 ** attempt, maxDelayMs);
+    const jitter = exponential * 0.2;
+    const jittered = exponential - jitter + random() * jitter * 2;
+    return Math.max(0, Math.min(jittered, maxDelayMs));
+}
+
+export function parseRetryAfterMs(
+    value: string | string[] | undefined,
+    nowMs = Date.now(),
+): number | null {
+    const raw = Array.isArray(value) ? value[0] : value;
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+
+    if (/^\d+$/.test(trimmed)) {
+        const seconds = Number(trimmed);
+        if (Number.isFinite(seconds) && seconds >= 0) {
+            return seconds * 1000;
+        }
+    }
+
+    const dateMs = Date.parse(trimmed);
+    if (!Number.isNaN(dateMs)) {
+        return Math.max(0, dateMs - nowMs);
+    }
+
+    return null;
+}
+
+function getHeader(
+    headers: Record<string, string | string[] | undefined>,
+    name: string,
+): string | string[] | undefined {
+    const target = name.toLowerCase();
+    for (const [key, value] of Object.entries(headers)) {
+        if (key.toLowerCase() === target) return value;
+    }
+    return undefined;
+}
+
+function isRetryableStatus(status: number): boolean {
+    return status === 429 || (status >= 500 && status < 600);
+}
+
+function getErrorCode(error: unknown): string | undefined {
+    if (!error || typeof error !== 'object') return undefined;
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+}
+
+export function isRetryableNetworkError(error: unknown): boolean {
+    if (!(error instanceof Error)) return false;
+    const message = error.message.toLowerCase();
+    if (message.includes('timed out') || message.includes('timeout')) {
+        return true;
+    }
+
+    const code = getErrorCode(error);
+    if (!code) return false;
+    return [
+        'ETIMEDOUT',
+        'ECONNRESET',
+        'ECONNABORTED',
+        'EPIPE',
+        'ECONNREFUSED',
+        'EHOSTUNREACH',
+        'ENETUNREACH',
+        'EAI_AGAIN',
+    ].includes(code);
 }
 
 export class NHentaiClient {
     private readonly authHeader?: string;
     private readonly baseUrl: string;
     private readonly httpGet: HttpGetFn;
+    private readonly maxRetries: number;
+    private readonly retryBaseDelayMs: number;
+    private readonly retryMaxDelayMs: number;
+    private readonly sleep: (ms: number) => Promise<void>;
 
     constructor(options: NHentaiClientOptions = {}) {
         this.baseUrl = options.baseUrl ?? BASE_URL;
         this.httpGet = options.httpGet ?? httpsGetBuffer;
+        this.maxRetries = Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES);
+        this.retryBaseDelayMs = Math.max(
+            0,
+            options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS,
+        );
+        this.retryMaxDelayMs = Math.max(0, options.retryMaxDelayMs ?? DEFAULT_RETRY_MAX_DELAY_MS);
+        this.sleep = options.sleep ?? defaultSleep;
 
         let rawToken = (options.token ?? '').trim();
         let rawKey = (options.apiKey ?? '').trim();
@@ -156,26 +257,83 @@ export class NHentaiClient {
             headers.Authorization = this.authHeader;
         }
 
-        const res = await this.httpGet(`${this.baseUrl}${endpoint}`, {
-            headers,
-            timeoutMs: 30000,
-        });
+        const url = `${this.baseUrl}${endpoint}`;
+        const maxAttempts = this.maxRetries + 1;
+        let lastError: unknown;
 
-        if (res.status === 401 || res.status === 403) {
-            throw new UnauthorizedError();
-        }
-        if (res.status === 404) {
-            throw new NotFoundError();
-        }
-        if (res.status < 200 || res.status >= 300) {
-            throw new NHentaiApiError(`HTTP ${res.status} from nhentai API`, res.status);
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            const isLastAttempt = attempt === maxAttempts - 1;
+            try {
+                const res = await this.httpGet(url, {
+                    headers,
+                    timeoutMs: 30000,
+                });
+
+                if (res.status === 401 || res.status === 403) {
+                    throw new UnauthorizedError();
+                }
+                if (res.status === 404) {
+                    throw new NotFoundError();
+                }
+
+                if (res.status >= 200 && res.status < 300) {
+                    try {
+                        return JSON.parse(res.body.toString('utf8')) as T;
+                    } catch {
+                        throw new NHentaiApiError(
+                            'Failed to parse JSON response from nhentai API',
+                            res.status,
+                        );
+                    }
+                }
+
+                const error = new NHentaiApiError(
+                    `HTTP ${res.status} from nhentai API`,
+                    res.status,
+                );
+                if (!isRetryableStatus(res.status) || isLastAttempt) {
+                    throw error;
+                }
+
+                const retryAfterMs = parseRetryAfterMs(getHeader(res.headers, 'retry-after'));
+                const delayMs =
+                    retryAfterMs !== null
+                        ? Math.min(retryAfterMs, this.retryMaxDelayMs)
+                        : calculateBackoffMs(attempt, this.retryBaseDelayMs, this.retryMaxDelayMs);
+                if (delayMs > 0) {
+                    await this.sleep(delayMs);
+                }
+                continue;
+            } catch (error) {
+                if (error instanceof UnauthorizedError || error instanceof NotFoundError) {
+                    throw error;
+                }
+                if (error instanceof NHentaiApiError) {
+                    // Invalid JSON (2xx parse failure) or non-retryable/retry-exhausted HTTP status.
+                    // Retryable status errors are handled above and do not reach this catch.
+                    throw error;
+                }
+
+                // Network/timeout errors from the transport layer.
+                lastError = error;
+                if (!isRetryableNetworkError(error) || isLastAttempt) {
+                    throw error;
+                }
+
+                const delayMs = calculateBackoffMs(
+                    attempt,
+                    this.retryBaseDelayMs,
+                    this.retryMaxDelayMs,
+                );
+                if (delayMs > 0) {
+                    await this.sleep(delayMs);
+                }
+            }
         }
 
-        try {
-            return JSON.parse(res.body.toString('utf8')) as T;
-        } catch {
-            throw new NHentaiApiError('Failed to parse JSON response from nhentai API', res.status);
-        }
+        throw lastError instanceof Error
+            ? lastError
+            : new NHentaiApiError('nhentai API request failed after retries', 0);
     }
 
     async getGallery(galleryId: number | string): Promise<NormalizedGallery> {

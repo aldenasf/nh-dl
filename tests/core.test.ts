@@ -5,7 +5,13 @@ import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { encode as encodePng } from 'fast-png';
 import { unzipSync } from 'fflate';
-import { NHentaiClient, NotFoundError, UnauthorizedError } from '../src/api.js';
+import {
+    calculateBackoffMs,
+    NHentaiClient,
+    NotFoundError,
+    parseRetryAfterMs,
+    UnauthorizedError,
+} from '../src/api.js';
 import { buildCbzFromImages } from '../src/cbz.js';
 import { getArgs, parseCodes, parseCodesSources, parseCodesText } from '../src/cli.js';
 import { clearDohCache, isNhentaiHost, resolveDoh, setDohCacheEntry } from '../src/dns.js';
@@ -366,6 +372,326 @@ describe('NHentaiClient API normalization', () => {
         assert.deepEqual(ids, [10, 20, 30]);
         assert.ok(seenUrls[0]?.includes('query=language%3Aenglish'));
         assert.ok(seenUrls[0]?.includes('sort=popular'));
+    });
+});
+
+describe('NHentaiClient API retry behavior', () => {
+    it('retries 429 and succeeds on a later attempt', async () => {
+        let calls = 0;
+        const delays: number[] = [];
+        const client = new NHentaiClient({
+            maxRetries: 3,
+            retryBaseDelayMs: 10,
+            retryMaxDelayMs: 1000,
+            sleep: async (ms) => {
+                delays.push(ms);
+            },
+            httpGet: async () => {
+                calls += 1;
+                if (calls === 1) {
+                    return { status: 429, headers: {}, body: Buffer.from('rate limited') };
+                }
+                return {
+                    status: 200,
+                    headers: {},
+                    body: Buffer.from(
+                        JSON.stringify({ id: 1, media_id: '2', title: {}, pages: [] }),
+                    ),
+                };
+            },
+        });
+
+        const gallery = await client.getGallery(1);
+        assert.equal(gallery.id, 1);
+        assert.equal(calls, 2);
+        assert.equal(delays.length, 1);
+        assert.ok(delays[0] > 0);
+    });
+
+    it('retries 5xx responses and succeeds', async () => {
+        const statuses = [500, 502, 503, 504];
+        for (const status of statuses) {
+            let calls = 0;
+            const client = new NHentaiClient({
+                maxRetries: 2,
+                retryBaseDelayMs: 1,
+                retryMaxDelayMs: 10,
+                sleep: async () => {},
+                httpGet: async () => {
+                    calls += 1;
+                    if (calls === 1) {
+                        return { status, headers: {}, body: Buffer.from('server error') };
+                    }
+                    return {
+                        status: 200,
+                        headers: {},
+                        body: Buffer.from(JSON.stringify({ id: 7, username: 'ok' })),
+                    };
+                },
+            });
+
+            const me = await client.getMe();
+            assert.equal(me.username, 'ok');
+            assert.equal(calls, 2, `status ${status} should be retried once`);
+        }
+    });
+
+    it('retries transient network timeout errors and succeeds', async () => {
+        let calls = 0;
+        const client = new NHentaiClient({
+            maxRetries: 2,
+            retryBaseDelayMs: 1,
+            retryMaxDelayMs: 10,
+            sleep: async () => {},
+            httpGet: async () => {
+                calls += 1;
+                if (calls === 1) {
+                    throw new Error(
+                        'Request timed out after 30000ms: https://nhentai.net/api/v2/galleries/1',
+                    );
+                }
+                return {
+                    status: 200,
+                    headers: {},
+                    body: Buffer.from(
+                        JSON.stringify({ id: 1, media_id: '1', title: {}, pages: [] }),
+                    ),
+                };
+            },
+        });
+
+        const gallery = await client.getGallery(1);
+        assert.equal(gallery.id, 1);
+        assert.equal(calls, 2);
+    });
+
+    it('throws after repeated 503 responses are exhausted', async () => {
+        let calls = 0;
+        const delays: number[] = [];
+        const client = new NHentaiClient({
+            maxRetries: 2,
+            retryBaseDelayMs: 5,
+            retryMaxDelayMs: 100,
+            sleep: async (ms) => {
+                delays.push(ms);
+            },
+            httpGet: async () => {
+                calls += 1;
+                return { status: 503, headers: {}, body: Buffer.from('unavailable') };
+            },
+        });
+
+        await assert.rejects(() => client.getMe(), /HTTP 503/);
+        assert.equal(calls, 3);
+        assert.deepEqual(delays.length, 2);
+    });
+
+    it('throws after repeated timeout errors are exhausted', async () => {
+        let calls = 0;
+        const client = new NHentaiClient({
+            maxRetries: 1,
+            retryBaseDelayMs: 1,
+            retryMaxDelayMs: 10,
+            sleep: async () => {},
+            httpGet: async () => {
+                calls += 1;
+                throw new Error('Request timed out after 30000ms');
+            },
+        });
+
+        await assert.rejects(() => client.getGallery(1), /timed out/);
+        assert.equal(calls, 2);
+    });
+
+    it('does not retry 401, 403, 404, or invalid JSON', async () => {
+        const cases = [
+            {
+                name: '401',
+                response: { status: 401, headers: {}, body: Buffer.from('') },
+                error: UnauthorizedError,
+            },
+            {
+                name: '403',
+                response: { status: 403, headers: {}, body: Buffer.from('') },
+                error: UnauthorizedError,
+            },
+            {
+                name: '404',
+                response: { status: 404, headers: {}, body: Buffer.from('') },
+                error: NotFoundError,
+            },
+        ] as const;
+
+        for (const c of cases) {
+            let calls = 0;
+            const client = new NHentaiClient({
+                maxRetries: 3,
+                retryBaseDelayMs: 1,
+                retryMaxDelayMs: 10,
+                sleep: async () => {
+                    throw new Error('should not sleep');
+                },
+                httpGet: async () => {
+                    calls += 1;
+                    return c.response;
+                },
+            });
+            await assert.rejects(() => client.getMe(), c.error);
+            assert.equal(calls, 1, `${c.name} should not be retried`);
+        }
+
+        let invalidJsonCalls = 0;
+        const invalidJsonClient = new NHentaiClient({
+            maxRetries: 3,
+            retryBaseDelayMs: 1,
+            retryMaxDelayMs: 10,
+            sleep: async () => {
+                throw new Error('should not sleep');
+            },
+            httpGet: async () => {
+                invalidJsonCalls += 1;
+                return { status: 200, headers: {}, body: Buffer.from('{not json') };
+            },
+        });
+        await assert.rejects(() => invalidJsonClient.getMe(), /Failed to parse JSON/);
+        assert.equal(invalidJsonCalls, 1);
+    });
+
+    it('respects Retry-After seconds and HTTP-date values', () => {
+        assert.equal(parseRetryAfterMs('5', 1000), 5000);
+        assert.equal(parseRetryAfterMs('0', 1000), 0);
+        assert.equal(parseRetryAfterMs(['2'], 1000), 2000);
+        const httpDate = new Date(5000).toUTCString();
+        assert.equal(parseRetryAfterMs(httpDate, 1000), 4000);
+        assert.equal(parseRetryAfterMs('not-a-date', 1000), null);
+    });
+
+    it('uses Retry-After for 429 responses (capped by max delay)', async () => {
+        const delays: number[] = [];
+        let calls = 0;
+        const client = new NHentaiClient({
+            maxRetries: 2,
+            retryBaseDelayMs: 1,
+            retryMaxDelayMs: 1500,
+            sleep: async (ms) => {
+                delays.push(ms);
+            },
+            httpGet: async () => {
+                calls += 1;
+                if (calls === 1) {
+                    return {
+                        status: 429,
+                        headers: { 'retry-after': '10' },
+                        body: Buffer.from('rate limited'),
+                    };
+                }
+                return {
+                    status: 200,
+                    headers: {},
+                    body: Buffer.from(JSON.stringify({ id: 7, username: 'u' })),
+                };
+            },
+        });
+
+        const me = await client.getMe();
+        assert.equal(me.id, 7);
+        assert.deepEqual(delays, [1500]); // 10s requested, capped to 1500ms
+    });
+
+    it('retries favorites pagination page without restarting or duplicating', async () => {
+        const seenUrls: string[] = [];
+        let page2Attempts = 0;
+        const client = new NHentaiClient({
+            maxRetries: 2,
+            retryBaseDelayMs: 1,
+            retryMaxDelayMs: 10,
+            sleep: async () => {},
+            httpGet: async (url) => {
+                seenUrls.push(url);
+                if (url.includes('page=1')) {
+                    return {
+                        status: 200,
+                        headers: {},
+                        body: Buffer.from(
+                            JSON.stringify({ result: [{ id: 1 }, { id: 2 }], num_pages: 2 }),
+                        ),
+                    };
+                }
+                if (url.includes('page=2')) {
+                    page2Attempts += 1;
+                    if (page2Attempts === 1) {
+                        return { status: 429, headers: {}, body: Buffer.from('slow down') };
+                    }
+                    return {
+                        status: 200,
+                        headers: {},
+                        body: Buffer.from(JSON.stringify({ result: [{ id: 3 }], num_pages: 2 })),
+                    };
+                }
+                return { status: 404, headers: {}, body: Buffer.from('') };
+            },
+        });
+
+        const pages: number[][] = [];
+        for await (const batch of client.fetchAllFavoriteIds({ delayMs: 0 })) {
+            pages.push(batch);
+        }
+        assert.deepEqual(pages, [[1, 2], [3]]);
+        assert.equal(page2Attempts, 2);
+        // page 1 requested once, page 2 requested twice (retry), no restart from page 1
+        assert.deepEqual(
+            seenUrls.map((u) => new URL(u).searchParams.get('page')),
+            ['1', '2', '2'],
+        );
+    });
+
+    it('retries search pagination page without duplicating results', async () => {
+        let page2Attempts = 0;
+        const client = new NHentaiClient({
+            maxRetries: 2,
+            retryBaseDelayMs: 1,
+            retryMaxDelayMs: 10,
+            sleep: async () => {},
+            httpGet: async (url) => {
+                if (url.includes('page=2')) {
+                    page2Attempts += 1;
+                    if (page2Attempts === 1) {
+                        return { status: 503, headers: {}, body: Buffer.from('busy') };
+                    }
+                    return {
+                        status: 200,
+                        headers: {},
+                        body: Buffer.from(JSON.stringify({ result: [{ id: 30 }], num_pages: 2 })),
+                    };
+                }
+                return {
+                    status: 200,
+                    headers: {},
+                    body: Buffer.from(
+                        JSON.stringify({ result: [{ id: 10 }, { id: 20 }], num_pages: 2 }),
+                    ),
+                };
+            },
+        });
+
+        const ids: number[] = [];
+        for await (const batch of client.fetchSearchIds('test', { delayMs: 0 })) {
+            ids.push(...batch);
+        }
+        assert.deepEqual(ids, [10, 20, 30]);
+        assert.equal(page2Attempts, 2);
+    });
+
+    it('calculates bounded exponential backoff with jitter', () => {
+        const low = calculateBackoffMs(0, 1000, 15000, () => 0);
+        const mid = calculateBackoffMs(0, 1000, 15000, () => 0.5);
+        const high = calculateBackoffMs(0, 1000, 15000, () => 1);
+        assert.equal(low, 800);
+        assert.equal(mid, 1000);
+        assert.equal(high, 1200);
+
+        const capped = calculateBackoffMs(10, 1000, 15000, () => 1);
+        assert.equal(capped, 15000);
     });
 });
 
