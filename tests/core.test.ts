@@ -3,6 +3,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
+import type {
+    ConfirmOptions,
+    MultiSelectOptions,
+    PasswordOptions,
+    SelectOptions,
+    TextOptions,
+} from '@clack/prompts';
 import { encode as encodePng } from 'fast-png';
 import { unzipSync } from 'fflate';
 import {
@@ -16,7 +23,12 @@ import { buildCbzFromImages } from '../src/cbz.js';
 import { getArgs, parseCodes, parseCodesSources, parseCodesText } from '../src/cli.js';
 import { clearDohCache, isNhentaiHost, resolveDoh, setDohCacheEntry } from '../src/dns.js';
 import { ConcurrencyLimiter, downloadFile } from '../src/downloader.js';
-import { formatSummaryCard } from '../src/interactive.js';
+import {
+    formatSummaryCard,
+    type PromptAdapter,
+    promptFavoritesConfig,
+    promptWebReaderOptions,
+} from '../src/interactive.js';
 import { buildPdfFromImages, resetPdfEngineCache, resolvePdfEngine } from '../src/pdf.js';
 import {
     loadState,
@@ -32,7 +44,9 @@ import {
     sanitizeFilename,
     scanCompletedIds,
 } from '../src/storage.js';
+import type { CliState } from '../src/types.js';
 import { BatchLogBuffer, ResizeAwareProgress } from '../src/ui.js';
+import { DEFAULT_WEB_PORT } from '../src/web/server.js';
 
 // Valid 1x1 transparent lossless WebP (26 bytes)
 const TINY_WEBP = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
@@ -44,6 +58,80 @@ async function makeTmpDir(): Promise<string> {
     tempDirs.push(dir);
     return dir;
 }
+
+class ScriptedPromptAdapter implements PromptAdapter {
+    readonly textOptions: TextOptions[] = [];
+    readonly passwordOptions: PasswordOptions[] = [];
+    readonly confirmOptions: ConfirmOptions[] = [];
+    readonly selectOptions: SelectOptions<unknown>[] = [];
+    readonly multiselectOptions: MultiSelectOptions<unknown>[] = [];
+
+    private readonly textResponses: string[];
+    private readonly passwordResponses: string[];
+    private readonly confirmResponses: boolean[];
+    private readonly selectResponses: unknown[];
+    private readonly multiselectResponses: unknown[][];
+
+    constructor(
+        script: {
+            text?: string[];
+            password?: string[];
+            confirm?: boolean[];
+            select?: unknown[];
+            multiselect?: unknown[][];
+        } = {},
+    ) {
+        this.textResponses = [...(script.text ?? [])];
+        this.passwordResponses = [...(script.password ?? [])];
+        this.confirmResponses = [...(script.confirm ?? [])];
+        this.selectResponses = [...(script.select ?? [])];
+        this.multiselectResponses = [...(script.multiselect ?? [])];
+    }
+
+    async text(options: TextOptions): Promise<string> {
+        this.textOptions.push(options);
+        const value = this.textResponses.shift();
+        if (value === undefined) throw new Error('Unexpected text prompt');
+        return value;
+    }
+
+    async password(options: PasswordOptions): Promise<string> {
+        this.passwordOptions.push(options);
+        const value = this.passwordResponses.shift();
+        if (value === undefined) throw new Error('Unexpected password prompt');
+        return value;
+    }
+
+    async confirm(options: ConfirmOptions): Promise<boolean> {
+        this.confirmOptions.push(options);
+        const value = this.confirmResponses.shift();
+        if (value === undefined) throw new Error('Unexpected confirm prompt');
+        return value;
+    }
+
+    async select<Value>(options: SelectOptions<Value>): Promise<Value> {
+        this.selectOptions.push(options as SelectOptions<unknown>);
+        const value = this.selectResponses.shift();
+        if (value === undefined) throw new Error('Unexpected select prompt');
+        return value as Value;
+    }
+
+    async multiselect<Value>(options: MultiSelectOptions<Value>): Promise<Value[]> {
+        this.multiselectOptions.push(options as MultiSelectOptions<unknown>);
+        const value = this.multiselectResponses.shift();
+        if (value === undefined) throw new Error('Unexpected multiselect prompt');
+        return value as Value[];
+    }
+}
+
+const INTERACTIVE_STATE: CliState = {
+    input: '',
+    output: './downloads',
+    folderName: 'both',
+    formats: ['image'],
+    flat: false,
+    concurrency: 5,
+};
 
 afterEach(async () => {
     clearDohCache();
@@ -1105,5 +1193,256 @@ describe('BatchLogBuffer and ResizeAwareProgress', () => {
         assert.ok(!card.includes('super-secret-token'));
         assert.ok(!card.includes('super-secret-key'));
         assert.ok(card.includes('pdf + cbz (flat)'));
+    });
+});
+
+describe('Interactive favorites configuration', () => {
+    it('passes folder naming, concurrency, full sync, and saved credentials', async () => {
+        const prompts = new ScriptedPromptAdapter({
+            select: ['saved', 'code'],
+            text: ['./downloads', '12'],
+            confirm: [true, false],
+            multiselect: [['image']],
+        });
+
+        const config = await promptFavoritesConfig(
+            INTERACTIVE_STATE,
+            { token: 'saved-token', apiKey: 'saved-key' },
+            prompts,
+        );
+
+        assert.equal(config.mode, 'download_favorites');
+        assert.equal(config.folderName, 'code');
+        assert.equal(config.concurrency, 12);
+        assert.equal(config.fullSync, true);
+        assert.equal(config.token, 'saved-token');
+        assert.equal(config.apiKey, 'saved-key');
+        assert.equal(config.serve, false);
+        assert.equal(config.port, DEFAULT_WEB_PORT);
+        assert.equal(config.expose, false);
+        assert.equal(config.pin, undefined);
+        assert.equal(prompts.confirmOptions.length, 2);
+        assert.equal(prompts.textOptions.length, 2);
+        assert.equal(prompts.passwordOptions.length, 0);
+    });
+
+    it('rejects invalid concurrency values', async () => {
+        const prompts = new ScriptedPromptAdapter({
+            select: ['saved', 'both'],
+            text: ['./downloads', '5'],
+            confirm: [false, false],
+            multiselect: [['image']],
+        });
+
+        await promptFavoritesConfig(INTERACTIVE_STATE, { token: 'saved-token' }, prompts);
+
+        const concurrencyPrompt = prompts.textOptions.find(
+            (options) => options.message === 'Concurrent page downloads',
+        );
+        assert.ok(concurrencyPrompt);
+        const validate = concurrencyPrompt.validate;
+        assert.equal(typeof validate, 'function');
+        if (typeof validate !== 'function') return;
+
+        for (const invalid of ['0', '-1', '1.5', 'abc']) {
+            assert.ok(validate(invalid), `expected ${invalid} to be rejected`);
+        }
+        assert.equal(validate('3'), undefined);
+    });
+
+    it('uses an entered API key without populating the access token', async () => {
+        const prompts = new ScriptedPromptAdapter({
+            select: ['apiKey', 'both'],
+            password: ['entered-api-key'],
+            text: ['./downloads', '5'],
+            confirm: [false, false],
+            multiselect: [['image']],
+        });
+
+        const config = await promptFavoritesConfig(
+            INTERACTIVE_STATE,
+            { token: 'saved-token' },
+            prompts,
+        );
+
+        assert.equal(config.apiKey, 'entered-api-key');
+        assert.equal(config.token, undefined);
+        assert.equal(prompts.passwordOptions[0].message, 'nhentai API key');
+    });
+
+    it('uses an entered access token without populating the API key', async () => {
+        const prompts = new ScriptedPromptAdapter({
+            select: ['token', 'both'],
+            password: ['entered-token'],
+            text: ['./downloads', '5'],
+            confirm: [false, false],
+            multiselect: [['image']],
+        });
+
+        const config = await promptFavoritesConfig(
+            INTERACTIVE_STATE,
+            { apiKey: 'saved-key' },
+            prompts,
+        );
+
+        assert.equal(config.token, 'entered-token');
+        assert.equal(config.apiKey, undefined);
+        assert.equal(prompts.passwordOptions[0].message, 'nhentai access_token');
+    });
+
+    it('passes web reader port, LAN exposure, and PIN settings', async () => {
+        const prompts = new ScriptedPromptAdapter({
+            select: ['saved', 'both'],
+            password: ['4321'],
+            text: ['./downloads', '5', '8080'],
+            confirm: [false, true, true],
+            multiselect: [['image']],
+        });
+
+        const config = await promptFavoritesConfig(
+            INTERACTIVE_STATE,
+            { token: 'saved-token' },
+            prompts,
+        );
+
+        assert.equal(config.serve, true);
+        assert.equal(config.port, 8080);
+        assert.equal(config.expose, true);
+        assert.equal(config.pin, '4321');
+    });
+});
+
+describe('Interactive web reader configuration', () => {
+    it('configures a custom port when the web reader is enabled', async () => {
+        const prompts = new ScriptedPromptAdapter({
+            confirm: [true, false],
+            text: ['8080'],
+        });
+
+        const web = await promptWebReaderOptions(prompts);
+
+        assert.deepEqual(web, {
+            serve: true,
+            port: 8080,
+            expose: false,
+            pin: undefined,
+        });
+    });
+
+    it('passes LAN exposure and an optional PIN', async () => {
+        const prompts = new ScriptedPromptAdapter({
+            confirm: [true, true],
+            text: ['9000'],
+            password: ['2468'],
+        });
+
+        const web = await promptWebReaderOptions(prompts);
+
+        assert.deepEqual(web, {
+            serve: true,
+            port: 9000,
+            expose: true,
+            pin: '2468',
+        });
+    });
+
+    it('skips port, LAN, and PIN prompts when the web reader is disabled', async () => {
+        const prompts = new ScriptedPromptAdapter({ confirm: [false] });
+
+        const web = await promptWebReaderOptions(prompts);
+
+        assert.deepEqual(web, {
+            serve: false,
+            port: DEFAULT_WEB_PORT,
+            expose: false,
+        });
+        assert.equal(prompts.confirmOptions.length, 1);
+        assert.equal(prompts.textOptions.length, 0);
+        assert.equal(prompts.passwordOptions.length, 0);
+    });
+
+    it('rejects invalid ports', async () => {
+        const prompts = new ScriptedPromptAdapter({
+            confirm: [true, false],
+            text: ['8080'],
+        });
+
+        await promptWebReaderOptions(prompts);
+
+        const portPrompt = prompts.textOptions[0];
+        const validate = portPrompt.validate;
+        assert.equal(typeof validate, 'function');
+        if (typeof validate !== 'function') return;
+
+        for (const invalid of ['0', '65536', '1.5', 'abc']) {
+            assert.ok(validate(invalid), `expected ${invalid} to be rejected`);
+        }
+        assert.equal(validate('1'), undefined);
+        assert.equal(validate('65535'), undefined);
+    });
+});
+
+describe('Interactive summary security', () => {
+    it('shows new favorites options without leaking credentials or PINs', () => {
+        const card = formatSummaryCard({
+            mode: 'download_favorites',
+            output: './downloads',
+            folderName: 'code',
+            formats: ['pdf', 'cbz'],
+            flat: true,
+            concurrency: 8,
+            fullSync: true,
+            saveInfo: true,
+            token: 'super-secret-token',
+            apiKey: 'super-secret-key',
+            serve: true,
+            port: 8080,
+            expose: true,
+            pin: 'super-secret-pin',
+        });
+
+        assert.ok(card.includes('Naming'));
+        assert.ok(card.includes('Full Sync'));
+        assert.ok(card.includes('8080'));
+        assert.ok(card.includes('LAN Expose'));
+        assert.ok(card.includes('Protected'));
+        assert.ok(!card.includes('super-secret-token'));
+        assert.ok(!card.includes('super-secret-key'));
+        assert.ok(!card.includes('super-secret-pin'));
+    });
+
+    it('shows web reader settings for search and download modes', () => {
+        const searchCard = formatSummaryCard({
+            mode: 'download_search',
+            searchQuery: 'tag:example',
+            searchSort: 'date',
+            output: './downloads',
+            folderName: 'both',
+            formats: ['image'],
+            flat: false,
+            concurrency: 5,
+            saveInfo: true,
+            serve: true,
+            port: 9000,
+            expose: false,
+        });
+        const downloadCard = formatSummaryCard({
+            mode: 'download_file',
+            input: '177013',
+            output: './downloads',
+            folderName: 'both',
+            formats: ['image'],
+            flat: false,
+            concurrency: 5,
+            saveInfo: true,
+            serve: true,
+            port: 9001,
+            expose: false,
+        });
+
+        assert.ok(searchCard.includes('9000'));
+        assert.ok(downloadCard.includes('9001'));
+        assert.ok(!searchCard.includes('Protected'));
+        assert.ok(!downloadCard.includes('Protected'));
     });
 });

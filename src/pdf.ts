@@ -4,7 +4,6 @@ import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import decodeWebp, { init as initWebpDecoder } from '@jsquash/webp/decode.js';
 import { encode as encodePng } from 'fast-png';
 import { PDFDocument, type PDFImage } from 'pdf-lib';

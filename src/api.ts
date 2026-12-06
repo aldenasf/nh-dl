@@ -303,7 +303,6 @@ export class NHentaiClient {
                 if (delayMs > 0) {
                     await this.sleep(delayMs);
                 }
-                continue;
             } catch (error) {
                 if (error instanceof UnauthorizedError || error instanceof NotFoundError) {
                     throw error;

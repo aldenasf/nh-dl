@@ -1,3 +1,10 @@
+import type {
+    ConfirmOptions,
+    MultiSelectOptions,
+    PasswordOptions,
+    SelectOptions,
+    TextOptions,
+} from '@clack/prompts';
 import * as clack from '@clack/prompts';
 import chalk from 'chalk';
 import { parseCodes } from './cli.js';
@@ -9,7 +16,7 @@ import {
     resolveCredentials,
     saveUserConfig,
 } from './state.js';
-import type { CliConfig, FolderNamingScheme, OutputFormat, SearchSort } from './types.js';
+import type { CliConfig, CliState, FolderNamingScheme, OutputFormat, SearchSort } from './types.js';
 import { DEFAULT_WEB_PORT } from './web/server.js';
 
 const ACCENT = chalk.hex('#ed2553');
@@ -23,21 +30,42 @@ function guardCancel<T>(value: T): Exclude<T, symbol> {
     return value as Exclude<T, symbol>;
 }
 
+export interface PromptAdapter {
+    text(options: TextOptions): Promise<string>;
+    password(options: PasswordOptions): Promise<string>;
+    confirm(options: ConfirmOptions): Promise<boolean>;
+    select<Value>(options: SelectOptions<Value>): Promise<Value>;
+    multiselect<Value>(options: MultiSelectOptions<Value>): Promise<Value[]>;
+}
+
+export function createDefaultPromptAdapter(): PromptAdapter {
+    return {
+        text: async (options) => guardCancel(await clack.text(options)),
+        password: async (options) => guardCancel(await clack.password(options)),
+        confirm: async (options) => guardCancel(await clack.confirm(options)),
+        select: async <Value>(options: SelectOptions<Value>) =>
+            guardCancel(await clack.select(options)) as Value,
+        multiselect: async <Value>(options: MultiSelectOptions<Value>) =>
+            guardCancel(await clack.multiselect(options)) as Value[],
+    };
+}
+
 function stripQuotes(val: string): string {
     return val.trim().replace(/^['"]|['"]$/g, '');
 }
 
-async function promptPdfSetupIfNeeded(formats: OutputFormat[]): Promise<void> {
+async function promptPdfSetupIfNeeded(
+    formats: OutputFormat[],
+    prompts: PromptAdapter = createDefaultPromptAdapter(),
+): Promise<void> {
     if (!formats.includes('pdf')) return;
     if (await isFastPdfAvailable()) return;
 
     clack.log.warn(DEFAULT_WASM_PDF_WARNING);
-    const installNow = guardCancel(
-        await clack.confirm({
-            message: 'Install fast native sharp PDF engine now (~30 MB into ~/.nh-dl/native)?',
-            initialValue: false,
-        }),
-    );
+    const installNow = await prompts.confirm({
+        message: 'Install fast native sharp PDF engine now (~30 MB into ~/.nh-dl/native)?',
+        initialValue: false,
+    });
 
     if (installNow) {
         const spin = clack.spinner();
@@ -50,6 +78,213 @@ async function promptPdfSetupIfNeeded(formats: OutputFormat[]): Promise<void> {
             throw err;
         }
     }
+}
+
+export interface WebReaderPromptConfig {
+    serve: boolean;
+    port: number;
+    expose: boolean;
+    pin?: string;
+}
+
+export async function promptWebReaderOptions(
+    prompts: PromptAdapter = createDefaultPromptAdapter(),
+    message = 'Launch local web reader while downloading?',
+): Promise<WebReaderPromptConfig> {
+    const serve = await prompts.confirm({
+        message,
+        initialValue: false,
+    });
+
+    if (!serve) {
+        return { serve: false, port: DEFAULT_WEB_PORT, expose: false };
+    }
+
+    const portStr = (
+        await prompts.text({
+            message: 'Web reader port',
+            defaultValue: String(DEFAULT_WEB_PORT),
+            placeholder: String(DEFAULT_WEB_PORT),
+            validate: (value) => {
+                const n = Number((value ?? '').trim() || DEFAULT_WEB_PORT);
+                if (!Number.isInteger(n) || n < 1 || n > 65535) {
+                    return 'Enter a port between 1 and 65535';
+                }
+                return undefined;
+            },
+        })
+    ).trim();
+
+    const expose = await prompts.confirm({
+        message: 'Expose web reader to local network (LAN)?',
+        initialValue: false,
+    });
+
+    let pin: string | undefined;
+    if (expose) {
+        const rawPin = stripQuotes(
+            await prompts.password({
+                message: 'Optional PIN/password to protect LAN access (leave blank for none)',
+            }),
+        );
+        if (rawPin) pin = rawPin;
+    }
+
+    return {
+        serve: true,
+        port: Number.parseInt(portStr || String(DEFAULT_WEB_PORT), 10),
+        expose,
+        pin,
+    };
+}
+
+type CredentialChoice = 'saved' | 'token' | 'apiKey';
+
+async function promptFavoritesCredentials(
+    prompts: PromptAdapter,
+    savedCreds: { token?: string; apiKey?: string },
+): Promise<{ token?: string; apiKey?: string }> {
+    const hasSaved = Boolean(savedCreds.token || savedCreds.apiKey);
+    const choice = await prompts.select<CredentialChoice>({
+        message: 'Authentication for favorites',
+        initialValue: hasSaved ? 'saved' : 'token',
+        options: [
+            {
+                value: 'saved',
+                label: 'Use saved/environment credentials',
+                hint: hasSaved ? 'available' : 'none found',
+            },
+            { value: 'token', label: 'Enter nhentai access token' },
+            { value: 'apiKey', label: 'Enter nhentai API key' },
+        ],
+    });
+
+    if (choice === 'saved') {
+        return { token: savedCreds.token, apiKey: savedCreds.apiKey };
+    }
+
+    if (choice === 'token') {
+        const token = stripQuotes(
+            await prompts.password({
+                message: 'nhentai access_token',
+            }),
+        );
+        if (token) return { token };
+        return { token: savedCreds.token, apiKey: savedCreds.apiKey };
+    }
+
+    const apiKey = stripQuotes(
+        await prompts.password({
+            message: 'nhentai API key',
+        }),
+    );
+    if (apiKey) return { apiKey };
+    return { token: savedCreds.token, apiKey: savedCreds.apiKey };
+}
+
+export async function promptFavoritesConfig(
+    state: CliState,
+    savedCreds: { token?: string; apiKey?: string },
+    prompts: PromptAdapter = createDefaultPromptAdapter(),
+): Promise<CliConfig> {
+    const creds = await promptFavoritesCredentials(prompts, savedCreds);
+
+    const outStr = stripQuotes(
+        await prompts.text({
+            message: 'Output directory',
+            defaultValue: state.output,
+            placeholder: state.output,
+        }),
+    );
+
+    const folderName = await prompts.select<FolderNamingScheme>({
+        message: 'Folder naming strategy',
+        initialValue: state.folderName,
+        options: [
+            { value: 'both', label: 'both', hint: '[code] title' },
+            { value: 'title', label: 'title', hint: 'sanitized title only' },
+            { value: 'code', label: 'code', hint: 'numeric gallery ID only' },
+        ],
+    });
+
+    const formats = await prompts.multiselect<OutputFormat>({
+        message: 'Output formats (Space to toggle, Enter to confirm)',
+        initialValues: state.formats,
+        required: true,
+        options: [
+            { value: 'image', label: 'image', hint: 'folder of page images' },
+            { value: 'pdf', label: 'pdf', hint: 'single PDF per gallery' },
+            { value: 'cbz', label: 'cbz', hint: 'comic archive (.cbz)' },
+        ],
+    });
+    await promptPdfSetupIfNeeded(formats, prompts);
+
+    const flat =
+        formats.includes('pdf') || formats.includes('cbz')
+            ? await prompts.confirm({
+                  message: 'Flat archive output (no subfolders)?',
+                  initialValue: state.flat,
+              })
+            : false;
+
+    const concStr = (
+        await prompts.text({
+            message: 'Concurrent page downloads',
+            defaultValue: String(state.concurrency),
+            placeholder: String(state.concurrency),
+            validate: (value) => {
+                const trimmed = (value ?? '').trim();
+                const n = Number(trimmed || state.concurrency);
+                if (!Number.isInteger(n) || n <= 0) {
+                    return 'Enter a positive integer';
+                }
+                return undefined;
+            },
+        })
+    ).trim();
+
+    const fullSync = await prompts.confirm({
+        message: 'Fetch all favorite pages, even when already-downloaded pages are encountered?',
+        initialValue: false,
+    });
+
+    const web = await promptWebReaderOptions(
+        prompts,
+        'Launch local web reader while downloading favorites?',
+    );
+
+    return {
+        mode: 'download_favorites',
+        interactive: true,
+        token: creds.token,
+        apiKey: creds.apiKey,
+        output: outStr || state.output,
+        folderName,
+        formats,
+        flat,
+        concurrency: Number.parseInt(concStr || String(state.concurrency), 10),
+        fullSync,
+        serve: web.serve,
+        port: web.port,
+        expose: web.expose,
+        pin: web.pin,
+        saveInfo: true,
+    };
+}
+
+function appendWebReaderSummary(
+    row: (label: string, value: string) => void,
+    config: CliConfig,
+    showDisabled: boolean,
+): void {
+    if (!config.serve) {
+        if (showDisabled) row('Web Reader', 'Disabled');
+        return;
+    }
+
+    row('Web Reader', `http://127.0.0.1:${config.port ?? DEFAULT_WEB_PORT}`);
+    row('LAN Expose', config.expose ? chalk.yellow('Yes (0.0.0.0)') : 'No (127.0.0.1)');
+    if (config.pin) row('PIN', chalk.green('Protected'));
 }
 
 export function formatSummaryCard(config: CliConfig): string {
@@ -90,8 +325,11 @@ export function formatSummaryCard(config: CliConfig): string {
     if (config.mode === 'download_favorites') {
         row('Mode', ACCENT('Download Favorites'));
         row('Output', config.output);
+        row('Naming', config.folderName);
         row('Format', config.flat ? `${fmtStr} (flat)` : fmtStr);
         row('Concurrency', String(config.concurrency));
+        row('Full Sync', config.fullSync ? chalk.green('Enabled') : 'Disabled');
+        appendWebReaderSummary(row, config, true);
         row(
             'Credentials',
             config.token || config.apiKey ? chalk.green('Provided') : chalk.red('Missing'),
@@ -107,7 +345,7 @@ export function formatSummaryCard(config: CliConfig): string {
         row('Output', config.output);
         row('Format', config.flat ? `${fmtStr} (flat)` : fmtStr);
         row('Concurrency', String(config.concurrency));
-        if (config.serve) row('Web Reader', `http://127.0.0.1:${config.port ?? DEFAULT_WEB_PORT}`);
+        appendWebReaderSummary(row, config, false);
         return lines.join('\n');
     }
 
@@ -117,6 +355,7 @@ export function formatSummaryCard(config: CliConfig): string {
     row('Naming', config.folderName);
     row('Format', config.flat ? `${fmtStr} (flat)` : fmtStr);
     row('Concurrency', String(config.concurrency));
+    appendWebReaderSummary(row, config, false);
     return lines.join('\n');
 }
 
@@ -198,6 +437,7 @@ export async function promptSetupInteractive(): Promise<void> {
 
 export async function promptInteractive(): Promise<CliConfig> {
     const state = loadState();
+    const prompts = createDefaultPromptAdapter();
     clack.intro(`${BADGE} ${chalk.dim('interactive')}`);
 
     type MenuChoice =
@@ -326,7 +566,11 @@ export async function promptInteractive(): Promise<CliConfig> {
         });
     }
 
-    if (mode === 'download_favorites' || mode === 'export_favorites') {
+    if (mode === 'download_favorites') {
+        return confirmSummaryAndStart(await promptFavoritesConfig(state, savedCreds, prompts));
+    }
+
+    if (mode === 'export_favorites') {
         const hasSaved = Boolean(savedCreds.token || savedCreds.apiKey);
 
         const rawToken = stripQuotes(
@@ -340,53 +584,6 @@ export async function promptInteractive(): Promise<CliConfig> {
         );
         const token = rawToken || savedCreds.token;
         const apiKey = rawToken ? undefined : savedCreds.apiKey;
-
-        if (mode === 'download_favorites') {
-            const outStr = stripQuotes(
-                guardCancel(
-                    await clack.text({
-                        message: 'Output directory',
-                        defaultValue: state.output,
-                        placeholder: state.output,
-                    }),
-                ),
-            );
-            const formats = guardCancel(
-                await clack.multiselect<OutputFormat>({
-                    message: 'Output formats (Space to toggle, Enter to confirm)',
-                    initialValues: state.formats,
-                    required: true,
-                    options: [
-                        { value: 'image', label: 'image', hint: 'folder of page images' },
-                        { value: 'pdf', label: 'pdf', hint: 'single PDF per gallery' },
-                        { value: 'cbz', label: 'cbz', hint: 'comic archive (.cbz)' },
-                    ],
-                }),
-            );
-            await promptPdfSetupIfNeeded(formats);
-            const flat =
-                formats.includes('pdf') || formats.includes('cbz')
-                    ? guardCancel(
-                          await clack.confirm({
-                              message: 'Flat archive output (no subfolders)?',
-                              initialValue: state.flat,
-                          }),
-                      )
-                    : false;
-
-            return confirmSummaryAndStart({
-                mode: 'download_favorites',
-                interactive: true,
-                token,
-                apiKey,
-                output: outStr || state.output,
-                folderName: state.folderName,
-                formats,
-                flat,
-                concurrency: state.concurrency,
-                saveInfo: true,
-            });
-        }
 
         const outTxt = stripQuotes(
             guardCancel(
@@ -551,12 +748,7 @@ export async function promptInteractive(): Promise<CliConfig> {
         }),
     ).trim();
 
-    const serve = guardCancel(
-        await clack.confirm({
-            message: 'Launch local web reader while downloading?',
-            initialValue: false,
-        }),
-    );
+    const web = await promptWebReaderOptions(prompts, 'Launch local web reader while downloading?');
 
     if (mode === 'download_search') {
         return confirmSummaryAndStart({
@@ -573,8 +765,10 @@ export async function promptInteractive(): Promise<CliConfig> {
             saveInfo: true,
             token: savedCreds.token,
             apiKey: savedCreds.apiKey,
-            serve,
-            port: DEFAULT_WEB_PORT,
+            serve: web.serve,
+            port: web.port,
+            expose: web.expose,
+            pin: web.pin,
         });
     }
 
@@ -590,7 +784,9 @@ export async function promptInteractive(): Promise<CliConfig> {
         saveInfo: true,
         token: savedCreds.token,
         apiKey: savedCreds.apiKey,
-        serve,
-        port: DEFAULT_WEB_PORT,
+        serve: web.serve,
+        port: web.port,
+        expose: web.expose,
+        pin: web.pin,
     });
 }

@@ -39,7 +39,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - Handle alternate extensions across all mirrors, including `.gif`, and recognize alternate-extension files when resuming downloads.
 - [x] **Add retry with backoff for API requests (`src/api.ts`)**
   - `NHentaiClient.requestJson` retries transient `429` rate limits, `5xx` errors, and network timeouts with exponential backoff (and honors `Retry-After`) during metadata, search, and favorites pagination.
-- [ ] **Expand interactive mode option parity (`src/interactive.ts`)**
+- [x] **Expand interactive mode option parity (`src/interactive.ts`)**
   - Allow configuring `folderName`, `concurrency`, `fullSync`, `serve`, and API key entry in interactive `favorites` mode, and allow configuring `port`/`expose`/`pin` when enabling `--serve` in interactive download/search modes.
 - [ ] **Clean up unused `isGalleryComplete` helper (`src/storage.ts`)**
   - `isGalleryComplete` is unused dead code and does not support `--flat` mode; either remove it or wire it into `downloadGallery` with `flat` support.

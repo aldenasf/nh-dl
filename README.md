@@ -34,6 +34,10 @@ npx nh-dl serve --expose --pin 1234
 
 Also works with `pnpm dlx nh-dl`, `yarn dlx nh-dl`, `bunx nh-dl`, or globally via `npm i -g nh-dl` (`nh-dl [command] [...flags]`).
 
+## Interactive Mode
+
+Run `nh-dl` without arguments to open the interactive menu. Download, search, and favorites flows can launch the local web reader and configure its port, LAN exposure, and optional PIN. The favorites flow also lets you choose folder naming, concurrency, and full synchronization, and lets you authenticate with either an access token or an API key. Entered credentials are used for the current run only; use `nh-dl setup` to save defaults.
+
 ## Commands
 
 | Command | Alias | Description |
