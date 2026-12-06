@@ -1,32 +1,32 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
-  "files": {
-    "includes": [
-      "bin/**/*.ts",
-      "src/**/*.ts",
-      "!src/web/static",
-      "tests/**/*.ts",
-      "scripts/**/*.mjs",
-      "package.json",
-      "tsconfig.json",
-      "tsconfig.test.json",
-      "biome.json"
-    ]
-  },
-  "formatter": {
-    "enabled": true,
-    "indentStyle": "space",
-    "indentWidth": 2,
-    "lineEnding": "lf",
-    "lineWidth": 100
-  },
-  "linter": {
-    "enabled": true
-  },
-  "javascript": {
+    "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+    "files": {
+        "includes": [
+            "bin/**/*.ts",
+            "src/**/*.ts",
+            "!src/web/static",
+            "tests/**/*.ts",
+            "scripts/**/*.mjs",
+            "package.json",
+            "tsconfig.json",
+            "tsconfig.test.json",
+            "biome.json"
+        ]
+    },
     "formatter": {
-      "quoteStyle": "single",
-      "semicolons": "always"
+        "enabled": true,
+        "indentStyle": "space",
+        "indentWidth": 4,
+        "lineEnding": "lf",
+        "lineWidth": 100
+    },
+    "linter": {
+        "enabled": true
+    },
+    "javascript": {
+        "formatter": {
+            "quoteStyle": "single",
+            "semicolons": "always"
+        }
     }
-  }
 }

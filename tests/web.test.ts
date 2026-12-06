@@ -13,184 +13,187 @@ const tempDirs: string[] = [];
 const activeServers: http.Server[] = [];
 
 async function makeTmpDir(): Promise<string> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nh-dl-web-test-'));
-  tempDirs.push(dir);
-  return dir;
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nh-dl-web-test-'));
+    tempDirs.push(dir);
+    return dir;
 }
 
 afterEach(async () => {
-  while (activeServers.length > 0) {
-    const srv = activeServers.pop();
-    if (srv) {
-      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    while (activeServers.length > 0) {
+        const srv = activeServers.pop();
+        if (srv) {
+            await new Promise<void>((resolve) => srv.close(() => resolve()));
+        }
     }
-  }
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) await fs.rm(dir, { recursive: true, force: true });
-  }
+    while (tempDirs.length > 0) {
+        const dir = tempDirs.pop();
+        if (dir) await fs.rm(dir, { recursive: true, force: true });
+    }
 });
 
 describe('LibraryIndex and WebReaderState', () => {
-  it('indexes info.json galleries, missing-info fallback, duplicate keys, and flat PDFs', async () => {
-    const dir = await makeTmpDir();
+    it('indexes info.json galleries, missing-info fallback, duplicate keys, and flat PDFs', async () => {
+        const dir = await makeTmpDir();
 
-    const g1 = path.join(dir, '[101] First');
-    await fs.mkdir(g1);
-    await fs.writeFile(
-      path.join(g1, 'info.json'),
-      JSON.stringify({ id: 101, title: { pretty: 'First Pretty' }, tags: ['tag1'] }),
-    );
-    await fs.writeFile(path.join(g1, 'cover.jpg'), 'cover');
-    await fs.writeFile(path.join(g1, '001.jpg'), 'page1');
+        const g1 = path.join(dir, '[101] First');
+        await fs.mkdir(g1);
+        await fs.writeFile(
+            path.join(g1, 'info.json'),
+            JSON.stringify({ id: 101, title: { pretty: 'First Pretty' }, tags: ['tag1'] }),
+        );
+        await fs.writeFile(path.join(g1, 'cover.jpg'), 'cover');
+        await fs.writeFile(path.join(g1, '001.jpg'), 'page1');
 
-    const g2 = path.join(dir, '[101] Duplicate');
-    await fs.mkdir(g2);
-    await fs.writeFile(path.join(g2, '001.png'), 'page1');
+        const g2 = path.join(dir, '[101] Duplicate');
+        await fs.mkdir(g2);
+        await fs.writeFile(path.join(g2, '001.png'), 'page1');
 
-    await fs.writeFile(path.join(dir, '[999] Flat.pdf'), '%PDF-1.4');
+        await fs.writeFile(path.join(dir, '[999] Flat.pdf'), '%PDF-1.4');
 
-    const incomplete = path.join(dir, '[888] Incomplete');
-    await fs.mkdir(incomplete);
-    await fs.writeFile(path.join(incomplete, 'info.json'), JSON.stringify({ id: 888, pages: 5 }));
-    await fs.writeFile(path.join(incomplete, '001.jpg'), 'page1');
+        const incomplete = path.join(dir, '[888] Incomplete');
+        await fs.mkdir(incomplete);
+        await fs.writeFile(
+            path.join(incomplete, 'info.json'),
+            JSON.stringify({ id: 888, pages: 5 }),
+        );
+        await fs.writeFile(path.join(incomplete, '001.jpg'), 'page1');
 
-    const lib = new LibraryIndex(dir);
-    const summaries = lib.listSummaries();
-    assert.equal(summaries.length, 3);
-    assert.equal(lib.get('888'), undefined);
-    assert.ok(lib.get('101'));
-    assert.ok(lib.get('101-2'));
-    assert.ok(lib.get('999'));
-    assert.equal(lib.get('101')?.displayTitle, 'Duplicate');
-    assert.equal(lib.get('101-2')?.displayTitle, 'First Pretty');
-  });
+        const lib = new LibraryIndex(dir);
+        const summaries = lib.listSummaries();
+        assert.equal(summaries.length, 3);
+        assert.equal(lib.get('888'), undefined);
+        assert.ok(lib.get('101'));
+        assert.ok(lib.get('101-2'));
+        assert.ok(lib.get('999'));
+        assert.equal(lib.get('101')?.displayTitle, 'Duplicate');
+        assert.equal(lib.get('101-2')?.displayTitle, 'First Pretty');
+    });
 
-  it('recovers from corrupt state and updates bookmarks, progress, and starred history', async () => {
-    const dir = await makeTmpDir();
-    const statePath = path.join(dir, '.nh_dl_web.json');
-    await fs.writeFile(statePath, 'corrupt', 'utf8');
+    it('recovers from corrupt state and updates bookmarks, progress, and starred history', async () => {
+        const dir = await makeTmpDir();
+        const statePath = path.join(dir, '.nh_dl_web.json');
+        await fs.writeFile(statePath, 'corrupt', 'utf8');
 
-    assert.equal(loadWebState(statePath).bookmarks.length, 0);
+        assert.equal(loadWebState(statePath).bookmarks.length, 0);
 
-    const s1 = await updateWebState(
-      {
-        toggle_bookmark: '101',
-        progress: { '101': { page: 7 } },
-        add_search: 'tag:vanilla',
-        toggle_star_search: 'tag:vanilla',
-      },
-      statePath,
-    );
+        const s1 = await updateWebState(
+            {
+                toggle_bookmark: '101',
+                progress: { '101': { page: 7 } },
+                add_search: 'tag:vanilla',
+                toggle_star_search: 'tag:vanilla',
+            },
+            statePath,
+        );
 
-    assert.deepEqual(s1.bookmarks, ['101']);
-    assert.equal(s1.progress['101']?.page, 7);
-    assert.equal(s1.search_history[0]?.starred, true);
-  });
+        assert.deepEqual(s1.bookmarks, ['101']);
+        assert.equal(s1.progress['101']?.page, 7);
+        assert.equal(s1.search_history[0]?.starred, true);
+    });
 });
 
 describe('Web server HTTP API and security', () => {
-  it('serves SPA, gallery APIs, state updates, media files, and rejects path traversal', async () => {
-    const root = await makeTmpDir();
-    const downloadsDir = path.join(root, 'downloads');
-    const g1 = path.join(downloadsDir, '[555] Demo');
-    await fs.mkdir(g1, { recursive: true });
-    await fs.writeFile(path.join(g1, 'info.json'), JSON.stringify({ id: 555 }));
-    await fs.writeFile(path.join(g1, '001.jpg'), 'jpeg-bytes');
-    await fs.writeFile(path.join(root, 'secret.txt'), 'top-secret');
+    it('serves SPA, gallery APIs, state updates, media files, and rejects path traversal', async () => {
+        const root = await makeTmpDir();
+        const downloadsDir = path.join(root, 'downloads');
+        const g1 = path.join(downloadsDir, '[555] Demo');
+        await fs.mkdir(g1, { recursive: true });
+        await fs.writeFile(path.join(g1, 'info.json'), JSON.stringify({ id: 555 }));
+        await fs.writeFile(path.join(g1, '001.jpg'), 'jpeg-bytes');
+        await fs.writeFile(path.join(root, 'secret.txt'), 'top-secret');
 
-    const statePath = path.join(root, '.nh_dl_web.json');
-    const { server } = createWebServer({ outputDir: downloadsDir, statePath });
-    activeServers.push(server);
+        const statePath = path.join(root, '.nh_dl_web.json');
+        const { server } = createWebServer({ outputDir: downloadsDir, statePath });
+        activeServers.push(server);
 
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as AddressInfo).port;
-    const base = `http://127.0.0.1:${port}`;
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const port = (server.address() as AddressInfo).port;
+        const base = `http://127.0.0.1:${port}`;
 
-    const indexRes = await fetch(`${base}/`);
-    assert.equal(indexRes.status, 200);
-    assert.ok((await indexRes.text()).includes('html'));
+        const indexRes = await fetch(`${base}/`);
+        assert.equal(indexRes.status, 200);
+        assert.ok((await indexRes.text()).includes('html'));
 
-    const staticRes = await fetch(`${base}/static/app.js`);
-    assert.equal(staticRes.status, 200);
+        const staticRes = await fetch(`${base}/static/app.js`);
+        assert.equal(staticRes.status, 200);
 
-    const listRes = await fetch(`${base}/api/galleries`);
-    assert.equal(listRes.status, 200);
-    const listJson = (await listRes.json()) as { galleries: Array<{ key: string }> };
-    assert.equal(listJson.galleries.length, 1);
-    assert.equal(listJson.galleries[0]?.key, '555');
+        const listRes = await fetch(`${base}/api/galleries`);
+        assert.equal(listRes.status, 200);
+        const listJson = (await listRes.json()) as { galleries: Array<{ key: string }> };
+        assert.equal(listJson.galleries.length, 1);
+        assert.equal(listJson.galleries[0]?.key, '555');
 
-    const detailRes = await fetch(`${base}/api/galleries/555`);
-    assert.equal(detailRes.status, 200);
+        const detailRes = await fetch(`${base}/api/galleries/555`);
+        assert.equal(detailRes.status, 200);
 
-    const mediaRes = await fetch(`${base}/media/555/001.jpg`);
-    assert.equal(mediaRes.status, 200);
-    assert.equal(await mediaRes.text(), 'jpeg-bytes');
+        const mediaRes = await fetch(`${base}/media/555/001.jpg`);
+        assert.equal(mediaRes.status, 200);
+        assert.equal(await mediaRes.text(), 'jpeg-bytes');
 
-    const patchRes = await fetch(`${base}/api/state`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ toggle_bookmark: '555' }),
+        const patchRes = await fetch(`${base}/api/state`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ toggle_bookmark: '555' }),
+        });
+        assert.equal(patchRes.status, 200);
+        const patched = (await patchRes.json()) as { bookmarks: string[] };
+        assert.deepEqual(patched.bookmarks, ['555']);
+
+        // Path traversal attempts must be rejected
+        const trav1 = await fetch(`${base}/media/555/..%2F..%2Fsecret.txt`);
+        assert.ok(trav1.status === 403 || trav1.status === 404);
+
+        const trav2 = await fetch(`${base}/static/..%2Fserver.js`);
+        assert.ok(trav2.status === 403 || trav2.status === 404);
+
+        const missing = await fetch(`${base}/api/galleries/does-not-exist`);
+        assert.equal(missing.status, 404);
     });
-    assert.equal(patchRes.status, 200);
-    const patched = (await patchRes.json()) as { bookmarks: string[] };
-    assert.deepEqual(patched.bookmarks, ['555']);
 
-    // Path traversal attempts must be rejected
-    const trav1 = await fetch(`${base}/media/555/..%2F..%2Fsecret.txt`);
-    assert.ok(trav1.status === 403 || trav1.status === 404);
+    it('enforces PIN via in-page /api/auth cookie and Basic Auth', async () => {
+        const root = await makeTmpDir();
+        const { server } = createWebServer({
+            outputDir: path.join(root, 'downloads'),
+            statePath: path.join(root, '.nh_dl_web.json'),
+            pin: '1234',
+        });
+        activeServers.push(server);
 
-    const trav2 = await fetch(`${base}/static/..%2Fserver.js`);
-    assert.ok(trav2.status === 403 || trav2.status === 404);
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const port = (server.address() as AddressInfo).port;
+        const base = `http://127.0.0.1:${port}`;
 
-    const missing = await fetch(`${base}/api/galleries/does-not-exist`);
-    assert.equal(missing.status, 404);
-  });
+        // Public HTML/static assets load so browser can render in-page PIN form
+        const indexRes = await fetch(`${base}/`);
+        assert.equal(indexRes.status, 200);
 
-  it('enforces PIN via in-page /api/auth cookie and Basic Auth', async () => {
-    const root = await makeTmpDir();
-    const { server } = createWebServer({
-      outputDir: path.join(root, 'downloads'),
-      statePath: path.join(root, '.nh_dl_web.json'),
-      pin: '1234',
+        const unauth = await fetch(`${base}/api/galleries`);
+        assert.equal(unauth.status, 401);
+
+        const badPin = await fetch(`${base}/api/auth`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin: '9999' }),
+        });
+        assert.equal(badPin.status, 401);
+
+        const goodPin = await fetch(`${base}/api/auth`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin: '1234' }),
+        });
+        assert.equal(goodPin.status, 200);
+        const cookie = goodPin.headers.get('set-cookie')?.split(';')[0] ?? '';
+        assert.ok(cookie.startsWith('nh_dl_session='));
+
+        const withCookie = await fetch(`${base}/api/galleries`, {
+            headers: { Cookie: cookie },
+        });
+        assert.equal(withCookie.status, 200);
+
+        const withBasic = await fetch(`${base}/api/galleries`, {
+            headers: { Authorization: `Basic ${Buffer.from(':1234').toString('base64')}` },
+        });
+        assert.equal(withBasic.status, 200);
     });
-    activeServers.push(server);
-
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as AddressInfo).port;
-    const base = `http://127.0.0.1:${port}`;
-
-    // Public HTML/static assets load so browser can render in-page PIN form
-    const indexRes = await fetch(`${base}/`);
-    assert.equal(indexRes.status, 200);
-
-    const unauth = await fetch(`${base}/api/galleries`);
-    assert.equal(unauth.status, 401);
-
-    const badPin = await fetch(`${base}/api/auth`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: '9999' }),
-    });
-    assert.equal(badPin.status, 401);
-
-    const goodPin = await fetch(`${base}/api/auth`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: '1234' }),
-    });
-    assert.equal(goodPin.status, 200);
-    const cookie = goodPin.headers.get('set-cookie')?.split(';')[0] ?? '';
-    assert.ok(cookie.startsWith('nh_dl_session='));
-
-    const withCookie = await fetch(`${base}/api/galleries`, {
-      headers: { Cookie: cookie },
-    });
-    assert.equal(withCookie.status, 200);
-
-    const withBasic = await fetch(`${base}/api/galleries`, {
-      headers: { Authorization: `Basic ${Buffer.from(':1234').toString('base64')}` },
-    });
-    assert.equal(withBasic.status, 200);
-  });
 });

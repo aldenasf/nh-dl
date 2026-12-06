@@ -9,306 +9,308 @@ const dnsCache = new Map<string, string>();
 const pendingLookups = new Map<string, Promise<string | null>>();
 
 export function isNhentaiHost(host: string): boolean {
-  const lower = host.toLowerCase();
-  return lower === 'nhentai.net' || lower.endsWith('.nhentai.net');
+    const lower = host.toLowerCase();
+    return lower === 'nhentai.net' || lower.endsWith('.nhentai.net');
 }
 
 export function clearDohCache(): void {
-  dnsCache.clear();
-  pendingLookups.clear();
+    dnsCache.clear();
+    pendingLookups.clear();
 }
 
 export function setDohCacheEntry(host: string, ip: string): void {
-  dnsCache.set(host.toLowerCase(), ip);
+    dnsCache.set(host.toLowerCase(), ip);
 }
 
 interface DohAnswer {
-  type?: number;
-  data?: string;
+    type?: number;
+    data?: string;
 }
 
 interface DohResponse {
-  Answer?: DohAnswer[];
+    Answer?: DohAnswer[];
 }
 
 export async function resolveDoh(host: string, timeoutMs = 5000): Promise<string | null> {
-  const key = host.toLowerCase();
-  const cached = dnsCache.get(key);
-  if (cached) return cached;
+    const key = host.toLowerCase();
+    const cached = dnsCache.get(key);
+    if (cached) return cached;
 
-  const inflight = pendingLookups.get(key);
-  if (inflight) return inflight;
+    const inflight = pendingLookups.get(key);
+    if (inflight) return inflight;
 
-  const task = new Promise<string | null>((resolve) => {
-    const req = https.get(
-      `https://1.1.1.1/dns-query?name=${encodeURIComponent(key)}&type=A`,
-      {
-        headers: { accept: 'application/dns-json' },
-        timeout: timeoutMs,
-      },
-      (res) => {
-        if (res.statusCode !== 200) {
-          res.resume();
-          resolve(null);
-          return;
-        }
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => {
-          try {
-            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as DohResponse;
-            const ip = parsed.Answer?.find(
-              (ans) => ans.type === 1 && typeof ans.data === 'string',
-            )?.data;
-            if (ip) {
-              dnsCache.set(key, ip);
-              resolve(ip);
-            } else {
-              resolve(null);
-            }
-          } catch {
+    const task = new Promise<string | null>((resolve) => {
+        const req = https.get(
+            `https://1.1.1.1/dns-query?name=${encodeURIComponent(key)}&type=A`,
+            {
+                headers: { accept: 'application/dns-json' },
+                timeout: timeoutMs,
+            },
+            (res) => {
+                if (res.statusCode !== 200) {
+                    res.resume();
+                    resolve(null);
+                    return;
+                }
+                const chunks: Buffer[] = [];
+                res.on('data', (chunk: Buffer) => chunks.push(chunk));
+                res.on('end', () => {
+                    try {
+                        const parsed = JSON.parse(
+                            Buffer.concat(chunks).toString('utf8'),
+                        ) as DohResponse;
+                        const ip = parsed.Answer?.find(
+                            (ans) => ans.type === 1 && typeof ans.data === 'string',
+                        )?.data;
+                        if (ip) {
+                            dnsCache.set(key, ip);
+                            resolve(ip);
+                        } else {
+                            resolve(null);
+                        }
+                    } catch {
+                        resolve(null);
+                    }
+                });
+            },
+        );
+        req.on('timeout', () => {
+            req.destroy();
             resolve(null);
-          }
         });
-      },
-    );
-    req.on('timeout', () => {
-      req.destroy();
-      resolve(null);
+        req.on('error', () => resolve(null));
+    }).finally(() => {
+        pendingLookups.delete(key);
     });
-    req.on('error', () => resolve(null));
-  }).finally(() => {
-    pendingLookups.delete(key);
-  });
 
-  pendingLookups.set(key, task);
-  return task;
+    pendingLookups.set(key, task);
+    return task;
 }
 
 export function createDohLookup(): net.LookupFunction {
-  return (hostname, options, callback) => {
-    const cb = callback as unknown as (
-      err: NodeJS.ErrnoException | null,
-      address: string | dns.LookupAddress[],
-      family?: number,
-    ) => void;
+    return (hostname, options, callback) => {
+        const cb = callback as unknown as (
+            err: NodeJS.ErrnoException | null,
+            address: string | dns.LookupAddress[],
+            family?: number,
+        ) => void;
 
-    if (!isNhentaiHost(hostname)) {
-      dns.lookup(hostname, options, callback);
-      return;
-    }
+        if (!isNhentaiHost(hostname)) {
+            dns.lookup(hostname, options, callback);
+            return;
+        }
 
-    void resolveDoh(hostname).then((ip) => {
-      if (!ip) {
-        dns.lookup(hostname, options, callback);
-        return;
-      }
-      if (options?.all) {
-        cb(null, [{ address: ip, family: 4 }]);
-      } else {
-        cb(null, ip, 4);
-      }
-    });
-  };
+        void resolveDoh(hostname).then((ip) => {
+            if (!ip) {
+                dns.lookup(hostname, options, callback);
+                return;
+            }
+            if (options?.all) {
+                cb(null, [{ address: ip, family: 4 }]);
+            } else {
+                cb(null, ip, 4);
+            }
+        });
+    };
 }
 
 export interface HttpResponseResult {
-  status: number;
-  headers: Record<string, string | string[] | undefined>;
-  body: Buffer;
+    status: number;
+    headers: Record<string, string | string[] | undefined>;
+    body: Buffer;
 }
 
 export interface RequestOptions {
-  headers?: Record<string, string>;
-  timeoutMs?: number;
-  lookup?: net.LookupFunction;
-  maxRedirects?: number;
-  signal?: AbortSignal;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    lookup?: net.LookupFunction;
+    maxRedirects?: number;
+    signal?: AbortSignal;
 }
 
 const defaultLookup = createDohLookup();
 
 export function httpsGetBuffer(
-  url: string,
-  options: RequestOptions = {},
+    url: string,
+    options: RequestOptions = {},
 ): Promise<HttpResponseResult> {
-  const { headers = {}, timeoutMs = 30000, lookup = defaultLookup, maxRedirects = 3 } = options;
+    const { headers = {}, timeoutMs = 30000, lookup = defaultLookup, maxRedirects = 3 } = options;
 
-  return new Promise((resolve, reject) => {
-    const req = https.get(
-      url,
-      {
-        headers,
-        timeout: timeoutMs,
-        lookup,
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        const location = res.headers.location;
-        if (location && status >= 300 && status < 400 && maxRedirects > 0) {
-          res.resume();
-          const nextUrl = new URL(location, url).toString();
-          void httpsGetBuffer(nextUrl, {
-            ...options,
-            maxRedirects: maxRedirects - 1,
-          }).then(resolve, reject);
-          return;
-        }
+    return new Promise((resolve, reject) => {
+        const req = https.get(
+            url,
+            {
+                headers,
+                timeout: timeoutMs,
+                lookup,
+            },
+            (res) => {
+                const status = res.statusCode ?? 0;
+                const location = res.headers.location;
+                if (location && status >= 300 && status < 400 && maxRedirects > 0) {
+                    res.resume();
+                    const nextUrl = new URL(location, url).toString();
+                    void httpsGetBuffer(nextUrl, {
+                        ...options,
+                        maxRedirects: maxRedirects - 1,
+                    }).then(resolve, reject);
+                    return;
+                }
 
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => {
-          resolve({
-            status,
-            headers: res.headers,
-            body: Buffer.concat(chunks),
-          });
+                const chunks: Buffer[] = [];
+                res.on('data', (chunk: Buffer) => chunks.push(chunk));
+                res.on('end', () => {
+                    resolve({
+                        status,
+                        headers: res.headers,
+                        body: Buffer.concat(chunks),
+                    });
+                });
+                res.on('error', reject);
+            },
+        );
+
+        req.on('timeout', () => {
+            req.destroy(new Error(`Request timed out after ${timeoutMs}ms: ${url}`));
         });
-        res.on('error', reject);
-      },
-    );
-
-    req.on('timeout', () => {
-      req.destroy(new Error(`Request timed out after ${timeoutMs}ms: ${url}`));
+        req.on('error', reject);
     });
-    req.on('error', reject);
-  });
 }
 
 export async function httpsDownloadToFile(
-  url: string,
-  destPath: string,
-  options: RequestOptions = {},
+    url: string,
+    destPath: string,
+    options: RequestOptions = {},
 ): Promise<{ status: 'ok' | 'not_found' | 'retry' | 'aborted'; bytes: number }> {
-  const {
-    headers = {},
-    timeoutMs = 20000,
-    lookup = defaultLookup,
-    maxRedirects = 3,
-    signal,
-  } = options;
-  const tmpPath = `${destPath}.tmp`;
+    const {
+        headers = {},
+        timeoutMs = 20000,
+        lookup = defaultLookup,
+        maxRedirects = 3,
+        signal,
+    } = options;
+    const tmpPath = `${destPath}.tmp`;
 
-  if (signal?.aborted) {
-    return { status: 'aborted', bytes: 0 };
-  }
+    if (signal?.aborted) {
+        return { status: 'aborted', bytes: 0 };
+    }
 
-  return new Promise((resolve) => {
-    let settled = false;
-    let overallTimer: ReturnType<typeof setTimeout> | null = null;
-    let activeOut: fsSync.WriteStream | null = null;
-    let req: http.ClientRequest | null = null;
+    return new Promise((resolve) => {
+        let settled = false;
+        let overallTimer: ReturnType<typeof setTimeout> | null = null;
+        let activeOut: fsSync.WriteStream | null = null;
+        let req: http.ClientRequest | null = null;
 
-    const cleanupTmp = () => {
-      if (fsSync.existsSync(tmpPath)) {
-        fsSync.rmSync(tmpPath, { force: true });
-      }
-    };
-
-    const finish = (result: {
-      status: 'ok' | 'not_found' | 'retry' | 'aborted';
-      bytes: number;
-    }) => {
-      if (settled) return;
-      settled = true;
-      if (overallTimer) {
-        clearTimeout(overallTimer);
-        overallTimer = null;
-      }
-      signal?.removeEventListener('abort', onAbort);
-      resolve(result);
-    };
-
-    const onAbort = () => {
-      req?.destroy();
-      activeOut?.destroy();
-      cleanupTmp();
-      finish({ status: 'aborted', bytes: 0 });
-    };
-
-    signal?.addEventListener('abort', onAbort, { once: true });
-
-    req = https.get(
-      url,
-      {
-        headers,
-        timeout: timeoutMs,
-        lookup,
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        const location = res.headers.location;
-        if (location && status >= 300 && status < 400 && maxRedirects > 0) {
-          res.resume();
-          const nextUrl = new URL(location, url).toString();
-          void httpsDownloadToFile(nextUrl, destPath, {
-            ...options,
-            maxRedirects: maxRedirects - 1,
-          }).then(finish);
-          return;
-        }
-
-        if (status === 404) {
-          res.resume();
-          finish({ status: 'not_found', bytes: 0 });
-          return;
-        }
-
-        if (status !== 200) {
-          res.resume();
-          finish({ status: 'retry', bytes: 0 });
-          return;
-        }
-
-        let bytes = 0;
-        const out = fsSync.createWriteStream(tmpPath);
-        activeOut = out;
-        res.on('data', (chunk: Buffer) => {
-          bytes += chunk.length;
-        });
-        res.pipe(out);
-
-        out.on('finish', () => {
-          out.close(() => {
-            void fs
-              .rename(tmpPath, destPath)
-              .then(() => finish({ status: 'ok', bytes }))
-              .catch(() => {
-                cleanupTmp();
-                finish({ status: 'retry', bytes: 0 });
-              });
-          });
-        });
-
-        const onErr = () => {
-          out.destroy();
-          cleanupTmp();
-          finish({ status: 'retry', bytes: 0 });
+        const cleanupTmp = () => {
+            if (fsSync.existsSync(tmpPath)) {
+                fsSync.rmSync(tmpPath, { force: true });
+            }
         };
 
-        res.on('error', onErr);
-        res.on('aborted', onErr);
-        res.on('close', () => {
-          if (!res.complete) onErr();
+        const finish = (result: {
+            status: 'ok' | 'not_found' | 'retry' | 'aborted';
+            bytes: number;
+        }) => {
+            if (settled) return;
+            settled = true;
+            if (overallTimer) {
+                clearTimeout(overallTimer);
+                overallTimer = null;
+            }
+            signal?.removeEventListener('abort', onAbort);
+            resolve(result);
+        };
+
+        const onAbort = () => {
+            req?.destroy();
+            activeOut?.destroy();
+            cleanupTmp();
+            finish({ status: 'aborted', bytes: 0 });
+        };
+
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        req = https.get(
+            url,
+            {
+                headers,
+                timeout: timeoutMs,
+                lookup,
+            },
+            (res) => {
+                const status = res.statusCode ?? 0;
+                const location = res.headers.location;
+                if (location && status >= 300 && status < 400 && maxRedirects > 0) {
+                    res.resume();
+                    const nextUrl = new URL(location, url).toString();
+                    void httpsDownloadToFile(nextUrl, destPath, {
+                        ...options,
+                        maxRedirects: maxRedirects - 1,
+                    }).then(finish);
+                    return;
+                }
+
+                if (status === 404) {
+                    res.resume();
+                    finish({ status: 'not_found', bytes: 0 });
+                    return;
+                }
+
+                if (status !== 200) {
+                    res.resume();
+                    finish({ status: 'retry', bytes: 0 });
+                    return;
+                }
+
+                let bytes = 0;
+                const out = fsSync.createWriteStream(tmpPath);
+                activeOut = out;
+                res.on('data', (chunk: Buffer) => {
+                    bytes += chunk.length;
+                });
+                res.pipe(out);
+
+                out.on('finish', () => {
+                    out.close(() => {
+                        void fs
+                            .rename(tmpPath, destPath)
+                            .then(() => finish({ status: 'ok', bytes }))
+                            .catch(() => {
+                                cleanupTmp();
+                                finish({ status: 'retry', bytes: 0 });
+                            });
+                    });
+                });
+
+                const onErr = () => {
+                    out.destroy();
+                    cleanupTmp();
+                    finish({ status: 'retry', bytes: 0 });
+                };
+
+                res.on('error', onErr);
+                res.on('aborted', onErr);
+                res.on('close', () => {
+                    if (!res.complete) onErr();
+                });
+                out.on('error', onErr);
+            },
+        );
+
+        overallTimer = setTimeout(() => {
+            req?.destroy();
+            cleanupTmp();
+            finish({ status: 'retry', bytes: 0 });
+        }, timeoutMs);
+
+        req.on('timeout', () => {
+            req.destroy();
+            cleanupTmp();
+            finish({ status: 'retry', bytes: 0 });
         });
-        out.on('error', onErr);
-      },
-    );
-
-    overallTimer = setTimeout(() => {
-      req?.destroy();
-      cleanupTmp();
-      finish({ status: 'retry', bytes: 0 });
-    }, timeoutMs);
-
-    req.on('timeout', () => {
-      req.destroy();
-      cleanupTmp();
-      finish({ status: 'retry', bytes: 0 });
+        req.on('error', () => {
+            cleanupTmp();
+            finish({ status: 'retry', bytes: 0 });
+        });
     });
-    req.on('error', () => {
-      cleanupTmp();
-      finish({ status: 'retry', bytes: 0 });
-    });
-  });
 }

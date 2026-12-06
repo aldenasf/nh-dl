@@ -15,534 +15,538 @@ export const DEFAULT_WEB_PORT = 17013;
 const STATIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'static');
 
 const MIME_TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.pdf': 'application/pdf',
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.pdf': 'application/pdf',
 };
 
 function getMimeType(filePath: string): string {
-  return MIME_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
+    return MIME_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
 }
 
 function isWithinRoot(rootDir: string, targetResolved: string): boolean {
-  const rel = path.relative(rootDir, targetResolved);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+    const rel = path.relative(rootDir, targetResolved);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
 function isSafeSingleSegment(segment: string): boolean {
-  return (
-    Boolean(segment) &&
-    !segment.includes('/') &&
-    !segment.includes('\\') &&
-    !segment.includes('..') &&
-    !segment.includes('\0')
-  );
+    return (
+        Boolean(segment) &&
+        !segment.includes('/') &&
+        !segment.includes('\\') &&
+        !segment.includes('..') &&
+        !segment.includes('\0')
+    );
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
-  const body = JSON.stringify(payload);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-  });
-  res.end(body);
+    const body = JSON.stringify(payload);
+    res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+    });
+    res.end(body);
 }
 
 function sendText(res: http.ServerResponse, status: number, text: string): void {
-  res.writeHead(status, {
-    'Content-Type': 'text/plain; charset=utf-8',
-    'Content-Length': Buffer.byteLength(text),
-  });
-  res.end(text);
+    res.writeHead(status, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Length': Buffer.byteLength(text),
+    });
+    res.end(text);
 }
 
 async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown> | null> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buf.length;
-    if (total > 1024 * 1024) {
-      throw new Error('Request body too large');
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of req) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        total += buf.length;
+        if (total > 1024 * 1024) {
+            throw new Error('Request body too large');
+        }
+        chunks.push(buf);
     }
-    chunks.push(buf);
-  }
-  const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return null;
-  }
-  return parsed as Record<string, unknown>;
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+    }
+    return parsed as Record<string, unknown>;
 }
 
 function serveFile(
-  req: http.IncomingMessage,
-  res: http.ServerResponse,
-  filePath: string,
-  cacheControl: string,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    filePath: string,
+    cacheControl: string,
 ): void {
-  let stat: fsSync.Stats;
-  try {
-    stat = fsSync.statSync(filePath);
-    if (!stat.isFile()) {
-      sendText(res, 404, 'Not found');
-      return;
-    }
-  } catch {
-    sendText(res, 404, 'Not found');
-    return;
-  }
-
-  const mime = getMimeType(filePath);
-  const range = req.headers.range;
-
-  if (range) {
-    const match = range.match(/^bytes=(\d*)-(\d*)$/);
-    if (match) {
-      const start = match[1] ? Number.parseInt(match[1], 10) : 0;
-      const end = match[2] ? Math.min(stat.size - 1, Number.parseInt(match[2], 10)) : stat.size - 1;
-      if (start <= end && start < stat.size) {
-        res.writeHead(206, {
-          'Content-Type': mime,
-          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-          'Accept-Ranges': 'bytes',
-          'Content-Length': end - start + 1,
-          'Cache-Control': cacheControl,
-        });
-        fsSync.createReadStream(filePath, { start, end }).pipe(res);
+    let stat: fsSync.Stats;
+    try {
+        stat = fsSync.statSync(filePath);
+        if (!stat.isFile()) {
+            sendText(res, 404, 'Not found');
+            return;
+        }
+    } catch {
+        sendText(res, 404, 'Not found');
         return;
-      }
     }
-  }
 
-  res.writeHead(200, {
-    'Content-Type': mime,
-    'Content-Length': stat.size,
-    'Accept-Ranges': 'bytes',
-    'Cache-Control': cacheControl,
-  });
-  fsSync.createReadStream(filePath).pipe(res);
+    const mime = getMimeType(filePath);
+    const range = req.headers.range;
+
+    if (range) {
+        const match = range.match(/^bytes=(\d*)-(\d*)$/);
+        if (match) {
+            const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+            const end = match[2]
+                ? Math.min(stat.size - 1, Number.parseInt(match[2], 10))
+                : stat.size - 1;
+            if (start <= end && start < stat.size) {
+                res.writeHead(206, {
+                    'Content-Type': mime,
+                    'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+                    'Accept-Ranges': 'bytes',
+                    'Content-Length': end - start + 1,
+                    'Cache-Control': cacheControl,
+                });
+                fsSync.createReadStream(filePath, { start, end }).pipe(res);
+                return;
+            }
+        }
+    }
+
+    res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': stat.size,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': cacheControl,
+    });
+    fsSync.createReadStream(filePath).pipe(res);
 }
 
 export interface WebServerOptions {
-  outputDir: string;
-  statePath?: string;
-  useSavedLibraryDir?: boolean;
-  staticDir?: string;
-  pin?: string;
+    outputDir: string;
+    statePath?: string;
+    useSavedLibraryDir?: boolean;
+    staticDir?: string;
+    pin?: string;
 }
 
 function timingSafeMatch(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
 }
 
 function isAuthorized(req: http.IncomingMessage, pin: string, sessionToken: string): boolean {
-  const cookieHeader = req.headers.cookie ?? '';
-  for (const part of cookieHeader.split(';')) {
-    const [k, ...rest] = part.trim().split('=');
-    if (k === 'nh_dl_session') {
-      const val = rest.join('=');
-      if (timingSafeMatch(val, sessionToken)) return true;
+    const cookieHeader = req.headers.cookie ?? '';
+    for (const part of cookieHeader.split(';')) {
+        const [k, ...rest] = part.trim().split('=');
+        if (k === 'nh_dl_session') {
+            const val = rest.join('=');
+            if (timingSafeMatch(val, sessionToken)) return true;
+        }
     }
-  }
 
-  const header = req.headers.authorization;
-  if (!header?.startsWith('Basic ')) return false;
-  try {
-    const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
-    const colonIdx = decoded.indexOf(':');
-    if (colonIdx === -1) return false;
-    const user = decoded.slice(0, colonIdx);
-    const pass = decoded.slice(colonIdx + 1);
-    return timingSafeMatch(pass, pin) || (pass === '' && timingSafeMatch(user, pin));
-  } catch {
-    return false;
-  }
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Basic ')) return false;
+    try {
+        const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
+        const colonIdx = decoded.indexOf(':');
+        if (colonIdx === -1) return false;
+        const user = decoded.slice(0, colonIdx);
+        const pass = decoded.slice(colonIdx + 1);
+        return timingSafeMatch(pass, pin) || (pass === '' && timingSafeMatch(user, pin));
+    } catch {
+        return false;
+    }
 }
 
 export function createWebServer(options: WebServerOptions): {
-  server: http.Server;
-  library: LibraryIndex;
+    server: http.Server;
+    library: LibraryIndex;
 } {
-  const statePath = options.statePath ?? WEB_STATE_FILE;
-  const staticDir = options.staticDir ?? STATIC_DIR;
+    const statePath = options.statePath ?? WEB_STATE_FILE;
+    const staticDir = options.staticDir ?? STATIC_DIR;
 
-  let effectiveDir = options.outputDir;
-  if (options.useSavedLibraryDir) {
-    const savedDir = loadWebState(statePath).library_dir;
-    if (savedDir && fsSync.existsSync(savedDir) && fsSync.statSync(savedDir).isDirectory()) {
-      effectiveDir = savedDir;
+    let effectiveDir = options.outputDir;
+    if (options.useSavedLibraryDir) {
+        const savedDir = loadWebState(statePath).library_dir;
+        if (savedDir && fsSync.existsSync(savedDir) && fsSync.statSync(savedDir).isDirectory()) {
+            effectiveDir = savedDir;
+        }
     }
-  }
 
-  const library = new LibraryIndex(effectiveDir);
-  let stateQueue: Promise<unknown> = Promise.resolve();
+    const library = new LibraryIndex(effectiveDir);
+    let stateQueue: Promise<unknown> = Promise.resolve();
 
-  const enqueueState = <T>(fn: () => Promise<T>): Promise<T> => {
-    const next = stateQueue.then(fn, fn);
-    stateQueue = next.catch(() => {});
-    return next;
-  };
+    const enqueueState = <T>(fn: () => Promise<T>): Promise<T> => {
+        const next = stateQueue.then(fn, fn);
+        stateQueue = next.catch(() => {});
+        return next;
+    };
 
-  const sessionToken = options.pin
-    ? crypto.createHmac('sha256', crypto.randomBytes(32)).update(options.pin).digest('hex')
-    : '';
+    const sessionToken = options.pin
+        ? crypto.createHmac('sha256', crypto.randomBytes(32)).update(options.pin).digest('hex')
+        : '';
 
-  const server = http.createServer(async (req, res) => {
-    try {
-      const method = req.method ?? 'GET';
-      const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
-      const pathname = parsedUrl.pathname;
-
-      if (method === 'POST' && pathname === '/api/auth') {
-        if (!options.pin) {
-          sendJson(res, 200, { ok: true });
-          return;
-        }
-        let payload: Record<string, unknown> | null;
+    const server = http.createServer(async (req, res) => {
         try {
-          payload = await readJsonBody(req);
-        } catch {
-          sendJson(res, 400, { error: 'Invalid JSON body' });
-          return;
-        }
-        const candidate = typeof payload?.pin === 'string' ? payload.pin : '';
-        if (!timingSafeMatch(candidate, options.pin)) {
-          sendJson(res, 401, { error: 'Invalid PIN' });
-          return;
-        }
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Set-Cookie': `nh_dl_session=${sessionToken}; HttpOnly; SameSite=Lax; Path=/`,
-        });
-        res.end(JSON.stringify({ ok: true }));
-        return;
-      }
+            const method = req.method ?? 'GET';
+            const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+            const pathname = parsedUrl.pathname;
 
-      const isPublicAsset =
-        method === 'GET' && (pathname === '/' || pathname.startsWith('/static/'));
+            if (method === 'POST' && pathname === '/api/auth') {
+                if (!options.pin) {
+                    sendJson(res, 200, { ok: true });
+                    return;
+                }
+                let payload: Record<string, unknown> | null;
+                try {
+                    payload = await readJsonBody(req);
+                } catch {
+                    sendJson(res, 400, { error: 'Invalid JSON body' });
+                    return;
+                }
+                const candidate = typeof payload?.pin === 'string' ? payload.pin : '';
+                if (!timingSafeMatch(candidate, options.pin)) {
+                    sendJson(res, 401, { error: 'Invalid PIN' });
+                    return;
+                }
+                res.writeHead(200, {
+                    'Content-Type': 'application/json; charset=utf-8',
+                    'Set-Cookie': `nh_dl_session=${sessionToken}; HttpOnly; SameSite=Lax; Path=/`,
+                });
+                res.end(JSON.stringify({ ok: true }));
+                return;
+            }
 
-      if (options.pin && !isPublicAsset && !isAuthorized(req, options.pin, sessionToken)) {
-        sendJson(res, 401, { error: 'Authentication required' });
-        return;
-      }
+            const isPublicAsset =
+                method === 'GET' && (pathname === '/' || pathname.startsWith('/static/'));
 
-      if (method === 'GET' && pathname === '/') {
-        const indexPath = path.join(staticDir, 'index.html');
-        if (!fsSync.existsSync(indexPath)) {
-          sendText(res, 404, 'Frontend assets missing.');
-          return;
+            if (options.pin && !isPublicAsset && !isAuthorized(req, options.pin, sessionToken)) {
+                sendJson(res, 401, { error: 'Authentication required' });
+                return;
+            }
+
+            if (method === 'GET' && pathname === '/') {
+                const indexPath = path.join(staticDir, 'index.html');
+                if (!fsSync.existsSync(indexPath)) {
+                    sendText(res, 404, 'Frontend assets missing.');
+                    return;
+                }
+                serveFile(req, res, indexPath, 'no-cache');
+                return;
+            }
+
+            if (method === 'GET' && pathname.startsWith('/static/')) {
+                const rawName = pathname.slice('/static/'.length);
+                let filename: string;
+                try {
+                    filename = decodeURIComponent(rawName);
+                } catch {
+                    sendText(res, 403, 'Forbidden');
+                    return;
+                }
+                if (!isSafeSingleSegment(filename)) {
+                    sendText(res, 403, 'Forbidden');
+                    return;
+                }
+                const staticRoot = path.resolve(staticDir);
+                const target = path.resolve(staticRoot, filename);
+                if (!isWithinRoot(staticRoot, target) || !fsSync.existsSync(target)) {
+                    sendText(res, 404, 'Not found');
+                    return;
+                }
+                serveFile(req, res, target, 'no-cache');
+                return;
+            }
+
+            if (method === 'GET' && pathname === '/api/galleries') {
+                const state = await enqueueState(async () => loadWebState(statePath));
+                const resolvedDir = fsSync.existsSync(library.outputDir)
+                    ? path.resolve(library.outputDir)
+                    : library.outputDir;
+                sendJson(res, 200, {
+                    galleries: library.listSummaries(),
+                    state,
+                    output_dir: resolvedDir,
+                });
+                return;
+            }
+
+            if (method === 'GET' && pathname.startsWith('/api/galleries/')) {
+                const key = decodeURIComponent(pathname.slice('/api/galleries/'.length));
+                const entry = library.get(key);
+                if (!entry) {
+                    sendJson(res, 404, { error: 'Gallery not found' });
+                    return;
+                }
+                sendJson(res, 200, entry.toDetail());
+                return;
+            }
+
+            if (method === 'POST' && pathname === '/api/rescan') {
+                const count = library.rescan();
+                const resolvedDir = fsSync.existsSync(library.outputDir)
+                    ? path.resolve(library.outputDir)
+                    : library.outputDir;
+                sendJson(res, 200, {
+                    count,
+                    output_dir: resolvedDir,
+                    galleries: library.listSummaries(),
+                });
+                return;
+            }
+
+            if (method === 'POST' && pathname === '/api/browse-folder') {
+                sendJson(res, 501, {
+                    error: 'Folder picker unavailable in CLI web server; enter the path directly.',
+                });
+                return;
+            }
+
+            if (method === 'POST' && pathname === '/api/library-dir') {
+                let payload: Record<string, unknown> | null;
+                try {
+                    payload = await readJsonBody(req);
+                } catch {
+                    sendJson(res, 400, { error: 'Invalid JSON body' });
+                    return;
+                }
+                if (!payload || typeof payload.path !== 'string') {
+                    sendJson(res, 400, { error: "Missing 'path' string" });
+                    return;
+                }
+                const rawPath = payload.path.trim().replace(/^['"]|['"]$/g, '');
+                if (!rawPath) {
+                    sendJson(res, 400, { error: 'Folder path cannot be empty' });
+                    return;
+                }
+                const expanded =
+                    rawPath === '~' || rawPath.startsWith('~/') || rawPath.startsWith('~\\')
+                        ? path.join(os.homedir(), rawPath.slice(1))
+                        : rawPath;
+                const target = path.resolve(expanded);
+                try {
+                    const stat = await fs.stat(target);
+                    if (!stat.isDirectory()) {
+                        sendJson(res, 400, { error: `Directory not found: ${target}` });
+                        return;
+                    }
+                } catch {
+                    sendJson(res, 400, { error: `Directory not found: ${target}` });
+                    return;
+                }
+
+                library.outputDir = target;
+                const count = library.rescan();
+                const state = await enqueueState(() =>
+                    updateWebState({ library_dir: target }, statePath),
+                );
+                sendJson(res, 200, {
+                    count,
+                    output_dir: target,
+                    galleries: library.listSummaries(),
+                    state,
+                });
+                return;
+            }
+
+            if (method === 'GET' && pathname === '/api/state') {
+                const state = await enqueueState(async () => loadWebState(statePath));
+                sendJson(res, 200, state);
+                return;
+            }
+
+            if (method === 'PATCH' && pathname === '/api/state') {
+                let payload: Record<string, unknown> | null;
+                try {
+                    payload = await readJsonBody(req);
+                } catch {
+                    sendJson(res, 400, { error: 'Invalid JSON body' });
+                    return;
+                }
+                if (!payload) {
+                    sendJson(res, 400, { error: 'JSON object expected' });
+                    return;
+                }
+                const state = await enqueueState(() => updateWebState(payload, statePath));
+                sendJson(res, 200, state);
+                return;
+            }
+
+            if (method === 'GET' && pathname.startsWith('/media/')) {
+                const rest = pathname.slice('/media/'.length);
+                const slashIdx = rest.indexOf('/');
+                if (slashIdx <= 0) {
+                    sendText(res, 403, 'Forbidden');
+                    return;
+                }
+                let key: string;
+                let filename: string;
+                try {
+                    key = decodeURIComponent(rest.slice(0, slashIdx));
+                    filename = decodeURIComponent(rest.slice(slashIdx + 1));
+                } catch {
+                    sendText(res, 403, 'Forbidden');
+                    return;
+                }
+
+                if (!isSafeSingleSegment(filename)) {
+                    sendText(res, 403, 'Forbidden');
+                    return;
+                }
+
+                const entry = library.get(key);
+                if (!entry) {
+                    sendText(res, 404, 'Gallery not found');
+                    return;
+                }
+
+                const target = entry.allowedFiles.get(filename);
+                if (!target) {
+                    sendText(res, 404, 'File not found');
+                    return;
+                }
+
+                const resolved = path.resolve(target);
+                if (!isWithinRoot(entry.rootDir, resolved)) {
+                    sendText(res, 403, 'Forbidden');
+                    return;
+                }
+                serveFile(req, res, resolved, 'public, max-age=86400');
+                return;
+            }
+
+            sendText(res, 404, 'Not found');
+        } catch (err) {
+            sendJson(res, 500, { error: (err as Error).message });
         }
-        serveFile(req, res, indexPath, 'no-cache');
-        return;
-      }
+    });
 
-      if (method === 'GET' && pathname.startsWith('/static/')) {
-        const rawName = pathname.slice('/static/'.length);
-        let filename: string;
-        try {
-          filename = decodeURIComponent(rawName);
-        } catch {
-          sendText(res, 403, 'Forbidden');
-          return;
-        }
-        if (!isSafeSingleSegment(filename)) {
-          sendText(res, 403, 'Forbidden');
-          return;
-        }
-        const staticRoot = path.resolve(staticDir);
-        const target = path.resolve(staticRoot, filename);
-        if (!isWithinRoot(staticRoot, target) || !fsSync.existsSync(target)) {
-          sendText(res, 404, 'Not found');
-          return;
-        }
-        serveFile(req, res, target, 'no-cache');
-        return;
-      }
-
-      if (method === 'GET' && pathname === '/api/galleries') {
-        const state = await enqueueState(async () => loadWebState(statePath));
-        const resolvedDir = fsSync.existsSync(library.outputDir)
-          ? path.resolve(library.outputDir)
-          : library.outputDir;
-        sendJson(res, 200, {
-          galleries: library.listSummaries(),
-          state,
-          output_dir: resolvedDir,
-        });
-        return;
-      }
-
-      if (method === 'GET' && pathname.startsWith('/api/galleries/')) {
-        const key = decodeURIComponent(pathname.slice('/api/galleries/'.length));
-        const entry = library.get(key);
-        if (!entry) {
-          sendJson(res, 404, { error: 'Gallery not found' });
-          return;
-        }
-        sendJson(res, 200, entry.toDetail());
-        return;
-      }
-
-      if (method === 'POST' && pathname === '/api/rescan') {
-        const count = library.rescan();
-        const resolvedDir = fsSync.existsSync(library.outputDir)
-          ? path.resolve(library.outputDir)
-          : library.outputDir;
-        sendJson(res, 200, {
-          count,
-          output_dir: resolvedDir,
-          galleries: library.listSummaries(),
-        });
-        return;
-      }
-
-      if (method === 'POST' && pathname === '/api/browse-folder') {
-        sendJson(res, 501, {
-          error: 'Folder picker unavailable in CLI web server; enter the path directly.',
-        });
-        return;
-      }
-
-      if (method === 'POST' && pathname === '/api/library-dir') {
-        let payload: Record<string, unknown> | null;
-        try {
-          payload = await readJsonBody(req);
-        } catch {
-          sendJson(res, 400, { error: 'Invalid JSON body' });
-          return;
-        }
-        if (!payload || typeof payload.path !== 'string') {
-          sendJson(res, 400, { error: "Missing 'path' string" });
-          return;
-        }
-        const rawPath = payload.path.trim().replace(/^['"]|['"]$/g, '');
-        if (!rawPath) {
-          sendJson(res, 400, { error: 'Folder path cannot be empty' });
-          return;
-        }
-        const expanded =
-          rawPath === '~' || rawPath.startsWith('~/') || rawPath.startsWith('~\\')
-            ? path.join(os.homedir(), rawPath.slice(1))
-            : rawPath;
-        const target = path.resolve(expanded);
-        try {
-          const stat = await fs.stat(target);
-          if (!stat.isDirectory()) {
-            sendJson(res, 400, { error: `Directory not found: ${target}` });
-            return;
-          }
-        } catch {
-          sendJson(res, 400, { error: `Directory not found: ${target}` });
-          return;
-        }
-
-        library.outputDir = target;
-        const count = library.rescan();
-        const state = await enqueueState(() => updateWebState({ library_dir: target }, statePath));
-        sendJson(res, 200, {
-          count,
-          output_dir: target,
-          galleries: library.listSummaries(),
-          state,
-        });
-        return;
-      }
-
-      if (method === 'GET' && pathname === '/api/state') {
-        const state = await enqueueState(async () => loadWebState(statePath));
-        sendJson(res, 200, state);
-        return;
-      }
-
-      if (method === 'PATCH' && pathname === '/api/state') {
-        let payload: Record<string, unknown> | null;
-        try {
-          payload = await readJsonBody(req);
-        } catch {
-          sendJson(res, 400, { error: 'Invalid JSON body' });
-          return;
-        }
-        if (!payload) {
-          sendJson(res, 400, { error: 'JSON object expected' });
-          return;
-        }
-        const state = await enqueueState(() => updateWebState(payload, statePath));
-        sendJson(res, 200, state);
-        return;
-      }
-
-      if (method === 'GET' && pathname.startsWith('/media/')) {
-        const rest = pathname.slice('/media/'.length);
-        const slashIdx = rest.indexOf('/');
-        if (slashIdx <= 0) {
-          sendText(res, 403, 'Forbidden');
-          return;
-        }
-        let key: string;
-        let filename: string;
-        try {
-          key = decodeURIComponent(rest.slice(0, slashIdx));
-          filename = decodeURIComponent(rest.slice(slashIdx + 1));
-        } catch {
-          sendText(res, 403, 'Forbidden');
-          return;
-        }
-
-        if (!isSafeSingleSegment(filename)) {
-          sendText(res, 403, 'Forbidden');
-          return;
-        }
-
-        const entry = library.get(key);
-        if (!entry) {
-          sendText(res, 404, 'Gallery not found');
-          return;
-        }
-
-        const target = entry.allowedFiles.get(filename);
-        if (!target) {
-          sendText(res, 404, 'File not found');
-          return;
-        }
-
-        const resolved = path.resolve(target);
-        if (!isWithinRoot(entry.rootDir, resolved)) {
-          sendText(res, 403, 'Forbidden');
-          return;
-        }
-        serveFile(req, res, resolved, 'public, max-age=86400');
-        return;
-      }
-
-      sendText(res, 404, 'Not found');
-    } catch (err) {
-      sendJson(res, 500, { error: (err as Error).message });
-    }
-  });
-
-  return { server, library };
+    return { server, library };
 }
 
 function getLanAddresses(): string[] {
-  const ips: string[] = [];
-  const interfaces = os.networkInterfaces();
-  for (const entries of Object.values(interfaces)) {
-    if (!entries) continue;
-    for (const info of entries) {
-      if (info.family === 'IPv4' && !info.internal) {
-        ips.push(info.address);
-      }
+    const ips: string[] = [];
+    const interfaces = os.networkInterfaces();
+    for (const entries of Object.values(interfaces)) {
+        if (!entries) continue;
+        for (const info of entries) {
+            if (info.family === 'IPv4' && !info.internal) {
+                ips.push(info.address);
+            }
+        }
     }
-  }
-  return ips;
+    return ips;
 }
 
 export interface RunningWebServer {
-  server: http.Server;
-  library: LibraryIndex;
-  close: () => Promise<void>;
+    server: http.Server;
+    library: LibraryIndex;
+    close: () => Promise<void>;
 }
 
 export async function startWebServer(params: {
-  outputDir: string;
-  port?: number;
-  host?: string;
-  expose?: boolean;
-  pin?: string;
-  statePath?: string;
-  useSavedLibraryDir?: boolean;
+    outputDir: string;
+    port?: number;
+    host?: string;
+    expose?: boolean;
+    pin?: string;
+    statePath?: string;
+    useSavedLibraryDir?: boolean;
 }): Promise<RunningWebServer> {
-  const {
-    outputDir,
-    port = DEFAULT_WEB_PORT,
-    expose = false,
-    pin,
-    statePath = WEB_STATE_FILE,
-    useSavedLibraryDir = false,
-  } = params;
+    const {
+        outputDir,
+        port = DEFAULT_WEB_PORT,
+        expose = false,
+        pin,
+        statePath = WEB_STATE_FILE,
+        useSavedLibraryDir = false,
+    } = params;
 
-  const host = params.host || (expose ? '0.0.0.0' : '127.0.0.1');
-  const { server, library } = createWebServer({
-    outputDir,
-    statePath,
-    useSavedLibraryDir,
-    pin,
-  });
-
-  await new Promise<void>((resolve, reject) => {
-    const onErr = (err: NodeJS.ErrnoException) => {
-      reject(
-        new Error(
-          `Could not bind http://${host}:${port} (${err.message}). Try passing --port <other_port>.`,
-        ),
-      );
-    };
-    server.once('error', onErr);
-    server.listen(port, host, () => {
-      server.removeListener('error', onErr);
-      resolve();
+    const host = params.host || (expose ? '0.0.0.0' : '127.0.0.1');
+    const { server, library } = createWebServer({
+        outputDir,
+        statePath,
+        useSavedLibraryDir,
+        pin,
     });
-  });
 
-  const resolvedDir = fsSync.existsSync(library.outputDir)
-    ? path.resolve(library.outputDir)
-    : library.outputDir;
-  printInfo(
-    `Indexed ${chalk.bold(String(library.entries.size))} galleries from ${chalk.dim(resolvedDir)}`,
-  );
+    await new Promise<void>((resolve, reject) => {
+        const onErr = (err: NodeJS.ErrnoException) => {
+            reject(
+                new Error(
+                    `Could not bind http://${host}:${port} (${err.message}). Try passing --port <other_port>.`,
+                ),
+            );
+        };
+        server.once('error', onErr);
+        server.listen(port, host, () => {
+            server.removeListener('error', onErr);
+            resolve();
+        });
+    });
 
-  const isLocalOnly = host === '127.0.0.1' || host === 'localhost' || host === '::1';
-  if (!isLocalOnly) {
-    printWarning(
-      `Web reader is exposed on ${chalk.bold(`${host}:${port}`)}. Anyone on your network can view your library (read-only).`,
+    const resolvedDir = fsSync.existsSync(library.outputDir)
+        ? path.resolve(library.outputDir)
+        : library.outputDir;
+    printInfo(
+        `Indexed ${chalk.bold(String(library.entries.size))} galleries from ${chalk.dim(resolvedDir)}`,
     );
-    printSuccess(`Local URL: ${chalk.bold.underline(`http://127.0.0.1:${port}`)}`);
-    for (const ip of getLanAddresses()) {
-      printSuccess(`LAN URL:   ${chalk.bold.underline(`http://${ip}:${port}`)}`);
+
+    const isLocalOnly = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+    if (!isLocalOnly) {
+        printWarning(
+            `Web reader is exposed on ${chalk.bold(`${host}:${port}`)}. Anyone on your network can view your library (read-only).`,
+        );
+        printSuccess(`Local URL: ${chalk.bold.underline(`http://127.0.0.1:${port}`)}`);
+        for (const ip of getLanAddresses()) {
+            printSuccess(`LAN URL:   ${chalk.bold.underline(`http://${ip}:${port}`)}`);
+        }
+    } else {
+        printSuccess(
+            `Web reader running at ${chalk.bold.underline(`http://${host}:${port}`)} ${chalk.dim('(Press Ctrl+C to stop)')}`,
+        );
     }
-  } else {
-    printSuccess(
-      `Web reader running at ${chalk.bold.underline(`http://${host}:${port}`)} ${chalk.dim('(Press Ctrl+C to stop)')}`,
-    );
-  }
-  if (pin) {
-    printInfo('PIN protection enabled.');
-  }
+    if (pin) {
+        printInfo('PIN protection enabled.');
+    }
 
-  return {
-    server,
-    library,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
+    return {
+        server,
+        library,
+        close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    };
 }
 
 export async function serveWebUi(params: {
-  outputDir: string;
-  port?: number;
-  host?: string;
-  expose?: boolean;
-  pin?: string;
-  statePath?: string;
-  useSavedLibraryDir?: boolean;
+    outputDir: string;
+    port?: number;
+    host?: string;
+    expose?: boolean;
+    pin?: string;
+    statePath?: string;
+    useSavedLibraryDir?: boolean;
 }): Promise<void> {
-  const running = await startWebServer(params);
+    const running = await startWebServer(params);
 
-  await new Promise<void>((resolve) => {
-    const shutdown = () => {
-      void running.close().then(resolve);
-    };
-    process.once('SIGINT', shutdown);
-    process.once('SIGTERM', shutdown);
-  });
+    await new Promise<void>((resolve) => {
+        const shutdown = () => {
+            void running.close().then(resolve);
+        };
+        process.once('SIGINT', shutdown);
+        process.once('SIGTERM', shutdown);
+    });
 }
