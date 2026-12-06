@@ -12,6 +12,7 @@ import {
     getFolderName,
     getPageImages,
     getPdfPath,
+    IMAGE_EXTS,
     removePageImages,
     saveInfoJson,
 } from './storage.js';
@@ -41,7 +42,7 @@ export const IMAGE_MIRRORS = [
 ];
 
 export const THUMB_MIRRORS = ['t.nhentai.net', 't2.nhentai.net', 't3.nhentai.net'];
-export const ALT_IMAGE_EXTS = ['.jpg', '.png', '.webp'];
+export const ALT_IMAGE_EXTS = ['.jpg', '.png', '.webp', '.gif'];
 
 export class ConcurrencyLimiter {
     private active = 0;
@@ -129,6 +130,52 @@ export type DownloadFileFn = (
     options?: { headers?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal },
 ) => Promise<{ status: 'ok' | 'not_found' | 'retry' | 'aborted'; bytes: number }>;
 
+function tryGetNonEmptyFile(filePath: string): { exists: boolean; bytes: number } {
+    try {
+        const stat = fsSync.statSync(filePath);
+        if (stat.isFile() && stat.size > 0) {
+            return { exists: true, bytes: stat.size };
+        }
+    } catch {
+        // File does not exist
+    }
+    return { exists: false, bytes: 0 };
+}
+
+function findExistingAlternate(destPath: string): { exists: boolean; bytes: number } {
+    const exact = tryGetNonEmptyFile(destPath);
+    if (exact.exists) {
+        return exact;
+    }
+
+    const origExt = path.extname(destPath).toLowerCase();
+    if (!origExt) {
+        return { exists: false, bytes: 0 };
+    }
+
+    const destBase = destPath.slice(0, destPath.length - origExt.length);
+    for (const ext of IMAGE_EXTS) {
+        if (ext === origExt) continue;
+        const candidate = tryGetNonEmptyFile(`${destBase}${ext}`);
+        if (candidate.exists) {
+            return candidate;
+        }
+    }
+
+    return { exists: false, bytes: 0 };
+}
+
+function replacePathnameExtension(url: string, ext: string): string {
+    const parsed = new URL(url);
+    const extIdx = parsed.pathname.lastIndexOf('.');
+    if (extIdx <= parsed.pathname.lastIndexOf('/')) {
+        parsed.pathname = `${parsed.pathname}${ext}`;
+    } else {
+        parsed.pathname = `${parsed.pathname.slice(0, extIdx)}${ext}`;
+    }
+    return parsed.toString();
+}
+
 export async function downloadFile(params: {
     url: string;
     destPath: string;
@@ -154,29 +201,38 @@ export async function downloadFile(params: {
         return { ok: false, bytes: 0 };
     }
 
-    try {
-        const stat = fsSync.statSync(destPath);
-        if (stat.isFile() && stat.size > 0) {
-            return { ok: true, bytes: stat.size };
-        }
-    } catch {
-        // Destination does not exist yet
+    const existing = findExistingAlternate(destPath);
+    if (existing.exists) {
+        return { ok: true, bytes: existing.bytes };
     }
 
     const headers = { 'User-Agent': 'Mozilla/5.0' };
     const candidateUrls = mirrors ? mirrors.map((host) => replaceHost(url, host)) : [url];
+    const origExt = path.extname(destPath).toLowerCase();
 
     return limiter.run(async () => {
         for (let idx = 0; idx < candidateUrls.length; idx += 1) {
             if (signal?.aborted) {
                 return { ok: false, bytes: 0 };
             }
+
             const targetUrl = candidateUrls[idx];
-            const res = await downloader(targetUrl, destPath, {
-                headers,
-                timeoutMs: 20000,
-                signal,
-            });
+            const attemptDownload = async (
+                attemptUrl: string,
+                attemptDest: string,
+            ): Promise<{ status: 'ok' | 'not_found' | 'retry' | 'aborted'; bytes: number }> => {
+                const existingAttempt = tryGetNonEmptyFile(attemptDest);
+                if (existingAttempt.exists) {
+                    return { status: 'ok', bytes: existingAttempt.bytes };
+                }
+                return downloader(attemptUrl, attemptDest, {
+                    headers,
+                    timeoutMs: 20000,
+                    signal,
+                });
+            };
+
+            const res = await attemptDownload(targetUrl, destPath);
             if (res.status === 'aborted' || signal?.aborted) {
                 return { ok: false, bytes: 0 };
             }
@@ -184,33 +240,31 @@ export async function downloadFile(params: {
                 return { ok: true, bytes: res.bytes };
             }
 
-            if (res.status === 'not_found') {
-                if (tryAltExts) {
-                    const origExt = path.extname(destPath).toLowerCase();
-                    const urlExtIdx = url.lastIndexOf('.');
-                    const baseUrl = urlExtIdx > 0 ? url.slice(0, urlExtIdx) : url;
-                    const destBase = destPath.slice(0, destPath.length - origExt.length);
+            if (res.status === 'not_found' && tryAltExts) {
+                const destBase = destPath.slice(0, destPath.length - origExt.length);
 
-                    for (const altExt of ALT_IMAGE_EXTS) {
-                        if (altExt === origExt || signal?.aborted) continue;
-                        const altRes = await downloader(
-                            `${baseUrl}${altExt}`,
-                            `${destBase}${altExt}`,
-                            {
-                                headers,
-                                timeoutMs: 20000,
-                                signal,
-                            },
-                        );
-                        if (altRes.status === 'aborted') {
-                            return { ok: false, bytes: 0 };
-                        }
-                        if (altRes.status === 'ok') {
-                            return { ok: true, bytes: altRes.bytes };
-                        }
+                for (const altExt of ALT_IMAGE_EXTS) {
+                    if (altExt === origExt) continue;
+                    if (signal?.aborted) {
+                        return { ok: false, bytes: 0 };
                     }
+
+                    const altUrl = replacePathnameExtension(targetUrl, altExt);
+                    const altDest = `${destBase}${altExt}`;
+                    const altRes = await attemptDownload(altUrl, altDest);
+                    if (altRes.status === 'aborted') {
+                        return { ok: false, bytes: 0 };
+                    }
+                    if (altRes.status === 'ok') {
+                        return { ok: true, bytes: altRes.bytes };
+                    }
+                    if (altRes.status === 'retry') {
+                        // Mirror is unhealthy; stop trying alternate extensions on it.
+                        break;
+                    }
+                    // not_found: continue trying other extensions on this mirror.
                 }
-                return { ok: false, bytes: 0 };
+                // All alternates exhausted (all 404) or retry encountered: try next mirror.
             }
 
             if (idx < candidateUrls.length - 1 && backoffBaseMs > 0) {

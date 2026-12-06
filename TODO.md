@@ -35,8 +35,8 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 
 ## Downloader & CLI Improvements
 
-- [ ] **Improve 404 alternate extension fallback and mirror rotation (`src/downloader.ts`)**
-  - When a page returns `404` on the first mirror, `downloadFile` tries `.jpg`/`.png`/`.webp` only against the original host and immediately exits without trying remaining mirrors (and skips `.gif`). Also handle alternate extensions when checking for already-downloaded pages on resume.
+- [x] **Improve 404 alternate extension fallback and mirror rotation (`src/downloader.ts`)**
+  - Handle alternate extensions across all mirrors, including `.gif`, and recognize alternate-extension files when resuming downloads.
 - [ ] **Add retry with backoff for API requests (`src/api.ts`)**
   - `NHentaiClient.requestJson` does not retry transient `429` rate limits, `5xx` errors, or network timeouts during metadata, search, or favorites pagination.
 - [ ] **Expand interactive mode option parity (`src/interactive.ts`)**

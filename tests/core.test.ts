@@ -429,6 +429,259 @@ describe('Downloader mirror rotation and 404 extension fallback', () => {
         assert.equal(r3.ok, false);
         assert.equal(callsAfterAbort, 0);
     });
+
+    it('tries alternate extensions on the first mirror before rotating mirrors', async () => {
+        const dir = await makeTmpDir();
+        const limiter = new ConcurrencyLimiter(1);
+        const seenUrls: string[] = [];
+        const dest = path.join(dir, '001.jpg');
+
+        const res = await downloadFile({
+            url: 'https://i.nhentai.net/galleries/1/1.jpg',
+            destPath: dest,
+            limiter,
+            mirrors: ['i.nhentai.net', 'i2.nhentai.net'],
+            tryAltExts: true,
+            backoffBaseMs: 0,
+            downloader: async (url, destPath) => {
+                seenUrls.push(url);
+                if (url === 'https://i.nhentai.net/galleries/1/1.webp') {
+                    await fs.writeFile(destPath, 'webp');
+                    return { status: 'ok', bytes: 4 };
+                }
+                return { status: 'not_found', bytes: 0 };
+            },
+        });
+
+        assert.equal(res.ok, true);
+        assert.deepEqual(seenUrls, [
+            'https://i.nhentai.net/galleries/1/1.jpg',
+            'https://i.nhentai.net/galleries/1/1.png',
+            'https://i.nhentai.net/galleries/1/1.webp',
+        ]);
+        assert.equal(await fs.readFile(path.join(dir, '001.webp'), 'utf8'), 'webp');
+    });
+
+    it('rotates mirrors after all extensions return 404 and uses the successful mirror', async () => {
+        const dir = await makeTmpDir();
+        const limiter = new ConcurrencyLimiter(1);
+        const seenUrls: string[] = [];
+        const dest = path.join(dir, '001.jpg');
+
+        const res = await downloadFile({
+            url: 'https://i.nhentai.net/galleries/1/1.jpg',
+            destPath: dest,
+            limiter,
+            mirrors: ['i.nhentai.net', 'i2.nhentai.net'],
+            tryAltExts: true,
+            backoffBaseMs: 0,
+            downloader: async (url, destPath) => {
+                seenUrls.push(url);
+                if (url === 'https://i2.nhentai.net/galleries/1/1.webp') {
+                    await fs.writeFile(destPath, 'webp2');
+                    return { status: 'ok', bytes: 5 };
+                }
+                return { status: 'not_found', bytes: 0 };
+            },
+        });
+
+        assert.equal(res.ok, true);
+        assert.deepEqual(seenUrls, [
+            'https://i.nhentai.net/galleries/1/1.jpg',
+            'https://i.nhentai.net/galleries/1/1.png',
+            'https://i.nhentai.net/galleries/1/1.webp',
+            'https://i.nhentai.net/galleries/1/1.gif',
+            'https://i2.nhentai.net/galleries/1/1.jpg',
+            'https://i2.nhentai.net/galleries/1/1.png',
+            'https://i2.nhentai.net/galleries/1/1.webp',
+        ]);
+        assert.equal(await fs.readFile(path.join(dir, '001.webp'), 'utf8'), 'webp2');
+    });
+
+    it('keeps alternate-extension attempts on the current mirror host', async () => {
+        const dir = await makeTmpDir();
+        const limiter = new ConcurrencyLimiter(1);
+        const seenUrls: string[] = [];
+        const dest = path.join(dir, '001.jpg');
+
+        const res = await downloadFile({
+            url: 'https://i.nhentai.net/galleries/1/1.jpg',
+            destPath: dest,
+            limiter,
+            mirrors: ['i.nhentai.net', 'i2.nhentai.net'],
+            tryAltExts: true,
+            backoffBaseMs: 0,
+            downloader: async (url, destPath) => {
+                seenUrls.push(url);
+                if (url === 'https://i2.nhentai.net/galleries/1/1.png') {
+                    await fs.writeFile(destPath, 'png');
+                    return { status: 'ok', bytes: 3 };
+                }
+                return { status: 'not_found', bytes: 0 };
+            },
+        });
+
+        assert.equal(res.ok, true);
+        const firstMirrorCalls = seenUrls.filter((u) => u.startsWith('https://i.nhentai.net/'));
+        const secondMirrorCalls = seenUrls.filter((u) => u.startsWith('https://i2.nhentai.net/'));
+        assert.deepEqual(firstMirrorCalls, [
+            'https://i.nhentai.net/galleries/1/1.jpg',
+            'https://i.nhentai.net/galleries/1/1.png',
+            'https://i.nhentai.net/galleries/1/1.webp',
+            'https://i.nhentai.net/galleries/1/1.gif',
+        ]);
+        assert.deepEqual(secondMirrorCalls, [
+            'https://i2.nhentai.net/galleries/1/1.jpg',
+            'https://i2.nhentai.net/galleries/1/1.png',
+        ]);
+        // Ensure no alternate-extension URL was constructed using the wrong host.
+        assert.ok(
+            seenUrls.every(
+                (u) =>
+                    u.startsWith('https://i.nhentai.net/') ||
+                    u.startsWith('https://i2.nhentai.net/'),
+            ),
+            'all requests should use one of the configured mirrors',
+        );
+        assert.equal(await fs.readFile(path.join(dir, '001.png'), 'utf8'), 'png');
+    });
+
+    it('falls back to gif when other extensions return 404', async () => {
+        const dir = await makeTmpDir();
+        const limiter = new ConcurrencyLimiter(1);
+        const seenUrls: string[] = [];
+        const dest = path.join(dir, '001.jpg');
+
+        const res = await downloadFile({
+            url: 'https://i.nhentai.net/galleries/1/1.jpg',
+            destPath: dest,
+            limiter,
+            mirrors: ['i.nhentai.net'],
+            tryAltExts: true,
+            backoffBaseMs: 0,
+            downloader: async (url, destPath) => {
+                seenUrls.push(url);
+                if (url.endsWith('.gif')) {
+                    await fs.writeFile(destPath, 'gif');
+                    return { status: 'ok', bytes: 3 };
+                }
+                return { status: 'not_found', bytes: 0 };
+            },
+        });
+
+        assert.equal(res.ok, true);
+        assert.deepEqual(seenUrls, [
+            'https://i.nhentai.net/galleries/1/1.jpg',
+            'https://i.nhentai.net/galleries/1/1.png',
+            'https://i.nhentai.net/galleries/1/1.webp',
+            'https://i.nhentai.net/galleries/1/1.gif',
+        ]);
+        assert.equal(await fs.readFile(path.join(dir, '001.gif'), 'utf8'), 'gif');
+    });
+
+    it('recognizes an already-downloaded alternate extension without network requests', async () => {
+        const dir = await makeTmpDir();
+        const limiter = new ConcurrencyLimiter(1);
+        const existing = path.join(dir, '001.webp');
+        await fs.writeFile(existing, 'already-there');
+        let calls = 0;
+
+        const res = await downloadFile({
+            url: 'https://i.nhentai.net/galleries/1/1.jpg',
+            destPath: path.join(dir, '001.jpg'),
+            limiter,
+            mirrors: ['i.nhentai.net', 'i2.nhentai.net'],
+            tryAltExts: true,
+            backoffBaseMs: 0,
+            downloader: async () => {
+                calls += 1;
+                return { status: 'ok', bytes: 1 };
+            },
+        });
+
+        assert.equal(res.ok, true);
+        assert.equal(res.bytes, Buffer.byteLength('already-there'));
+        assert.equal(calls, 0);
+        await assert.rejects(() => fs.access(path.join(dir, '001.jpg')));
+    });
+
+    it('ignores zero-byte alternate-extension files and downloads normally', async () => {
+        const dir = await makeTmpDir();
+        const limiter = new ConcurrencyLimiter(1);
+        await fs.writeFile(path.join(dir, '001.webp'), '');
+        const seenUrls: string[] = [];
+
+        const res = await downloadFile({
+            url: 'https://i.nhentai.net/galleries/1/1.jpg',
+            destPath: path.join(dir, '001.jpg'),
+            limiter,
+            mirrors: ['i.nhentai.net'],
+            tryAltExts: true,
+            backoffBaseMs: 0,
+            downloader: async (url, destPath) => {
+                seenUrls.push(url);
+                if (url.endsWith('.jpg')) {
+                    await fs.writeFile(destPath, 'jpg');
+                    return { status: 'ok', bytes: 3 };
+                }
+                return { status: 'not_found', bytes: 0 };
+            },
+        });
+
+        assert.equal(res.ok, true);
+        assert.deepEqual(seenUrls, ['https://i.nhentai.net/galleries/1/1.jpg']);
+        assert.equal(await fs.readFile(path.join(dir, '001.jpg'), 'utf8'), 'jpg');
+    });
+
+    it('returns immediately when the original extension already exists', async () => {
+        const dir = await makeTmpDir();
+        const limiter = new ConcurrencyLimiter(1);
+        const dest = path.join(dir, '001.jpg');
+        await fs.writeFile(dest, 'existing-jpg');
+        let calls = 0;
+
+        const res = await downloadFile({
+            url: 'https://i.nhentai.net/galleries/1/1.jpg',
+            destPath: dest,
+            limiter,
+            mirrors: ['i.nhentai.net'],
+            tryAltExts: true,
+            backoffBaseMs: 0,
+            downloader: async () => {
+                calls += 1;
+                return { status: 'ok', bytes: 1 };
+            },
+        });
+
+        assert.equal(res.ok, true);
+        assert.equal(res.bytes, Buffer.byteLength('existing-jpg'));
+        assert.equal(calls, 0);
+    });
+
+    it('stops trying mirrors and alternate extensions after abort', async () => {
+        const dir = await makeTmpDir();
+        const limiter = new ConcurrencyLimiter(1);
+        const ac = new AbortController();
+        const seenUrls: string[] = [];
+
+        const res = await downloadFile({
+            url: 'https://i.nhentai.net/galleries/1/1.jpg',
+            destPath: path.join(dir, '001.jpg'),
+            limiter,
+            mirrors: ['i.nhentai.net', 'i2.nhentai.net'],
+            tryAltExts: true,
+            backoffBaseMs: 0,
+            signal: ac.signal,
+            downloader: async (url) => {
+                seenUrls.push(url);
+                ac.abort();
+                return { status: 'aborted', bytes: 0 };
+            },
+        });
+
+        assert.equal(res.ok, false);
+        assert.deepEqual(seenUrls, ['https://i.nhentai.net/galleries/1/1.jpg']);
+    });
 });
 
 describe('CBZ archive builder', () => {
