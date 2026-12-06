@@ -21,7 +21,14 @@
       library_dir: null,
       bookmarks: [],
       progress: {},
-      reader_prefs: { mode: "vertical", fit: "width" },
+      reader_prefs: {
+        mode: "vertical",
+        fit: "width",
+        page_turning: "right",
+        zoom: 100,
+        jump_on_turn: "image",
+        scroll_speed: 4,
+      },
       censor_mode: "show",
       search_history: [],
     },
@@ -844,71 +851,106 @@
 
     const total = detail.pages.length;
     let currentPage = Math.max(1, Math.min(total, parseInt(pageParam || "1", 10) || 1));
-    const prefs = store.state.reader_prefs || { mode: "vertical", fit: "width" };
+    const prefs = Object.assign(
+      {
+        mode: "vertical",
+        fit: "width",
+        page_turning: "right",
+        zoom: 100,
+        jump_on_turn: "image",
+        scroll_speed: 4,
+      },
+      store.state.reader_prefs || {}
+    );
+    store.state.reader_prefs = prefs;
 
-    const bar = el("div", "reader-bar");
-    const leftGroup = el("div", "reader-group");
-    const backLink = el("a", "reader-btn", "← Gallery");
-    backLink.href = `#/g/${encodeURIComponent(key)}`;
-    leftGroup.appendChild(backLink);
-    leftGroup.appendChild(el("span", "reader-title", detail.display_title));
+    const barRefs = [];
+    const createControlsBar = (isBottom = false) => {
+      const bar = el("div", isBottom ? "reader-bar reader-bar-bottom" : "reader-bar");
+      const leftGroup = el("div", "reader-group reader-group-left");
+      const backLink = el("a", "reader-btn reader-icon-btn");
+      backLink.href = `#/g/${encodeURIComponent(key)}`;
+      backLink.title = "Back to gallery (Esc)";
+      backLink.setAttribute("aria-label", "Back to gallery");
+      backLink.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>`;
+      leftGroup.appendChild(backLink);
 
-    const centerGroup = el("div", "reader-group");
-    const prevBtn = el("button", "reader-btn", "‹ Prev");
-    const pageSelect = el("select", "reader-select");
-    for (let i = 1; i <= total; i++) {
-      const opt = el("option", "", `Page ${i} / ${total}`);
-      opt.value = String(i);
-      pageSelect.appendChild(opt);
-    }
-    const nextBtn = el("button", "reader-btn", "Next ›");
-    centerGroup.appendChild(prevBtn);
-    centerGroup.appendChild(pageSelect);
-    centerGroup.appendChild(nextBtn);
+      const centerGroup = el("div", "reader-group reader-group-center");
+      const firstBtn = el("button", "reader-btn", "«");
+      firstBtn.title = "First page";
+      const prevBtn = el("button", "reader-btn", "<");
+      prevBtn.title = "Previous page (A / ←)";
+      const pageIndicator = el("button", "reader-page-indicator");
+      pageIndicator.title = "Jump to page";
+      const nextBtn = el("button", "reader-btn", ">");
+      nextBtn.title = "Next page (D / →)";
+      const lastBtn = el("button", "reader-btn", "»");
+      lastBtn.title = "Last page";
+      centerGroup.appendChild(firstBtn);
+      centerGroup.appendChild(prevBtn);
+      centerGroup.appendChild(pageIndicator);
+      centerGroup.appendChild(nextBtn);
+      centerGroup.appendChild(lastBtn);
 
-    const rightGroup = el("div", "reader-group");
-    const modeBtn = el("button", "reader-btn");
-    const fitSel = el("select", "reader-select");
-    [
-      ["width", "Fit Width"],
-      ["height", "Fit Height"],
-      ["original", "Original"],
-    ].forEach(([val, label]) => {
-      const opt = el("option", "", label);
-      opt.value = val;
-      if (prefs.fit === val) opt.selected = true;
-      fitSel.appendChild(opt);
-    });
+      const rightGroup = el("div", "reader-group reader-group-right");
+      const settingsBtn = el("button", "reader-btn reader-icon-btn");
+      settingsBtn.title = "Reader Settings";
+      settingsBtn.setAttribute("aria-label", "Reader Settings");
+      settingsBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1.01 1.44 1.07H21a2 2 0 0 1 0 4h-.09c-.65.06-1.18.47-1.51 1z"/></svg>`;
+      rightGroup.appendChild(settingsBtn);
 
-    const favBtn = el("button", "reader-btn");
-    const syncFav = () => {
-      const on = bookmarkSet().has(key);
-      favBtn.textContent = on ? "★ Saved" : "☆ Save";
-      favBtn.classList.toggle("active", on);
+      bar.appendChild(leftGroup);
+      bar.appendChild(centerGroup);
+      bar.appendChild(rightGroup);
+      barRefs.push({ firstBtn, prevBtn, pageIndicator, nextBtn, lastBtn, settingsBtn });
+      return bar;
     };
-    syncFav();
-    favBtn.addEventListener("click", async () => {
-      await patchState({ toggle_bookmark: key });
-      syncFav();
-    });
 
-    rightGroup.appendChild(modeBtn);
-    rightGroup.appendChild(fitSel);
-    rightGroup.appendChild(favBtn);
-
-    bar.appendChild(leftGroup);
-    bar.appendChild(centerGroup);
-    bar.appendChild(rightGroup);
-    appEl.appendChild(bar);
-
+    appEl.appendChild(createControlsBar(false));
     const stage = el("div", `reader-stage fit-${prefs.fit || "width"}`);
     appEl.appendChild(stage);
+    appEl.appendChild(createControlsBar(true));
+
+    let activeModal = null;
+    const closeModal = () => {
+      if (activeModal) {
+        activeModal.remove();
+        activeModal = null;
+      }
+    };
+
+    const applyZoomToStage = () => {
+      const scale = (prefs.zoom || 100) / 100;
+      const imgs = stage.querySelectorAll(".reader-img");
+      imgs.forEach((img) => {
+        if (scale === 1) {
+          img.style.width = "";
+          img.style.maxWidth = "";
+          img.style.maxHeight = "";
+        } else if (prefs.fit === "height") {
+          img.style.maxHeight = `calc((100vh - 125px) * ${scale})`;
+          img.style.maxWidth = `${96 * scale}vw`;
+          img.style.width = "auto";
+        } else {
+          img.style.width = `calc(min(980px, 96vw) * ${scale})`;
+          img.style.maxWidth = "none";
+          img.style.maxHeight = "";
+        }
+      });
+    };
 
     const syncHeaderControls = () => {
-      modeBtn.textContent = prefs.mode === "vertical" ? "Mode: Vertical" : "Mode: Single";
-      pageSelect.value = String(currentPage);
-      prevBtn.disabled = currentPage <= 1;
-      nextBtn.disabled = currentPage >= total;
+      for (const ref of barRefs) {
+        ref.pageIndicator.innerHTML = "";
+        ref.pageIndicator.appendChild(el("strong", "", String(currentPage)));
+        ref.pageIndicator.appendChild(document.createTextNode(" of "));
+        ref.pageIndicator.appendChild(el("strong", "", String(total)));
+
+        ref.firstBtn.disabled = currentPage <= 1;
+        ref.prevBtn.disabled = currentPage <= 1;
+        ref.nextBtn.disabled = currentPage >= total;
+        ref.lastBtn.disabled = currentPage >= total;
+      }
     };
 
     const preloadAhead = (pageNum) => {
@@ -920,11 +962,23 @@
       });
     };
 
+    const applyJumpOnTurn = () => {
+      if (prefs.jump_on_turn === "none") return;
+      if (prefs.jump_on_turn === "controls") {
+        window.scrollTo({ top: 0, behavior: "auto" });
+        return;
+      }
+      const rect = stage.getBoundingClientRect();
+      const targetTop = Math.max(0, window.scrollY + rect.top - 108);
+      window.scrollTo({ top: targetTop, behavior: "auto" });
+    };
+
     const drawStage = () => {
       if (store.observer) {
         store.observer.disconnect();
         store.observer = null;
       }
+      stage.className = `reader-stage fit-${prefs.fit || "width"}`;
       stage.innerHTML = "";
       syncHeaderControls();
 
@@ -941,6 +995,7 @@
           stage.appendChild(wrap);
           pageWraps.push(wrap);
         }
+        applyZoomToStage();
 
         store.observer = new IntersectionObserver(
           (entries) => {
@@ -976,28 +1031,23 @@
         img.alt = `Page ${p.num}`;
         wrap.appendChild(img);
         wrap.addEventListener("click", (ev) => {
-          const rect = wrap.getBoundingClientRect();
-          if (ev.clientX - rect.left < rect.width * 0.35) {
-            goToPage(currentPage - 1);
-          } else {
+          if (prefs.page_turning === "entire") {
             goToPage(currentPage + 1);
+            return;
+          }
+          const rect = wrap.getBoundingClientRect();
+          const isLeftHalf = ev.clientX - rect.left < rect.width * 0.5;
+          if (prefs.page_turning === "left") {
+            goToPage(isLeftHalf ? currentPage + 1 : currentPage - 1);
+          } else {
+            goToPage(isLeftHalf ? currentPage - 1 : currentPage + 1);
           }
         });
         stage.appendChild(wrap);
-
-        const bottomNav = el("div", "reader-bottom-nav");
-        const bPrev = el("button", "reader-btn", "‹ Previous Page");
-        bPrev.disabled = currentPage <= 1;
-        bPrev.addEventListener("click", () => goToPage(currentPage - 1));
-        const bNext = el("button", "reader-btn", "Next Page ›");
-        bNext.disabled = currentPage >= total;
-        bNext.addEventListener("click", () => goToPage(currentPage + 1));
-        bottomNav.appendChild(bPrev);
-        bottomNav.appendChild(bNext);
-        stage.appendChild(bottomNav);
+        applyZoomToStage();
 
         preloadAhead(currentPage);
-        window.scrollTo({ top: 0, behavior: "auto" });
+        applyJumpOnTurn();
       }
       saveProgressDebounced(key, currentPage);
     };
@@ -1017,45 +1067,254 @@
       }
     };
 
-    prevBtn.addEventListener("click", () => goToPage(currentPage - 1));
-    nextBtn.addEventListener("click", () => goToPage(currentPage + 1));
-    pageSelect.addEventListener("change", () => goToPage(parseInt(pageSelect.value, 10)));
+    const openJumpDialog = () => {
+      closeModal();
+      const backdrop = el("div", "reader-modal-backdrop");
+      const modal = el("div", "reader-modal");
+      const header = el("div", "reader-modal-header");
+      header.appendChild(el("span", "reader-modal-title", "Jump to Page"));
+      const closeBtn = el("button", "reader-btn", "×");
+      closeBtn.addEventListener("click", closeModal);
+      header.appendChild(closeBtn);
+      modal.appendChild(header);
 
-    modeBtn.addEventListener("click", () => {
-      prefs.mode = prefs.mode === "vertical" ? "single" : "vertical";
-      patchState({ reader_prefs: { mode: prefs.mode } }).catch(() => {});
-      drawStage();
-    });
+      const input = el("input", "reader-jump-input");
+      input.type = "number";
+      input.min = "1";
+      input.max = String(total);
+      input.value = String(currentPage);
+      modal.appendChild(input);
 
-    fitSel.addEventListener("change", () => {
-      prefs.fit = fitSel.value;
-      stage.className = `reader-stage fit-${prefs.fit}`;
-      patchState({ reader_prefs: { fit: prefs.fit } }).catch(() => {});
-    });
+      const actions = el("div", "reader-modal-actions");
+      const cancelBtn = el("button", "reader-btn", "Cancel");
+      cancelBtn.addEventListener("click", closeModal);
+      const goBtn = el("button", "reader-btn active", "Jump");
+      const submit = () => {
+        const val = parseInt(input.value, 10);
+        if (Number.isInteger(val)) {
+          closeModal();
+          goToPage(val);
+        }
+      };
+      goBtn.addEventListener("click", submit);
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          submit();
+        }
+      });
+      actions.appendChild(cancelBtn);
+      actions.appendChild(goBtn);
+      modal.appendChild(actions);
+
+      backdrop.addEventListener("click", (ev) => {
+        if (ev.target === backdrop) closeModal();
+      });
+      backdrop.appendChild(modal);
+      document.body.appendChild(backdrop);
+      activeModal = backdrop;
+      input.focus();
+      input.select();
+    };
+
+    const openSettingsDialog = () => {
+      closeModal();
+      const backdrop = el("div", "reader-modal-backdrop");
+      const modal = el("div", "reader-modal");
+      const header = el("div", "reader-modal-header");
+      header.appendChild(el("span", "reader-modal-title", "Reader Settings"));
+      const closeBtn = el("button", "reader-btn", "×");
+      closeBtn.addEventListener("click", closeModal);
+      header.appendChild(closeBtn);
+      modal.appendChild(header);
+
+      const addSelectRow = (labelText, value, optsList, onChange) => {
+        const row = el("div", "reader-setting-row");
+        row.appendChild(el("span", "reader-setting-label", labelText));
+        const sel = el("select", "reader-select");
+        optsList.forEach(([val, label]) => {
+          const opt = el("option", "", label);
+          opt.value = String(val);
+          if (String(value) === String(val)) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        sel.addEventListener("change", () => onChange(sel.value));
+        row.appendChild(sel);
+        modal.appendChild(row);
+      };
+
+      addSelectRow(
+        "Layout",
+        prefs.mode,
+        [
+          ["vertical", "Vertical"],
+          ["single", "Single"],
+        ],
+        (val) => {
+          prefs.mode = val;
+          patchState({ reader_prefs: { mode: val } }).catch(() => {});
+          drawStage();
+        }
+      );
+
+      addSelectRow(
+        "Page Turning",
+        prefs.page_turning,
+        [
+          ["right", "Right half"],
+          ["left", "Left half"],
+          ["entire", "Entire image (next only)"],
+        ],
+        (val) => {
+          prefs.page_turning = val;
+          patchState({ reader_prefs: { page_turning: val } }).catch(() => {});
+        }
+      );
+
+      addSelectRow(
+        "Image Scaling",
+        prefs.fit,
+        [
+          ["width", "Fit horizontally"],
+          ["height", "Fit on screen"],
+        ],
+        (val) => {
+          prefs.fit = val;
+          stage.className = `reader-stage fit-${prefs.fit}`;
+          applyZoomToStage();
+          patchState({ reader_prefs: { fit: val } }).catch(() => {});
+        }
+      );
+
+      const zoomOpts = [];
+      for (let z = 100; z <= 300; z += 20) {
+        zoomOpts.push([String(z), `${z}%`]);
+      }
+      addSelectRow("Zoom", prefs.zoom, zoomOpts, (val) => {
+        prefs.zoom = parseInt(val, 10) || 100;
+        applyZoomToStage();
+        patchState({ reader_prefs: { zoom: prefs.zoom } }).catch(() => {});
+      });
+
+      addSelectRow(
+        "Jump on Page Turn",
+        prefs.jump_on_turn,
+        [
+          ["image", "Top of image"],
+          ["controls", "Top of controls"],
+          ["none", "Don't jump"],
+        ],
+        (val) => {
+          prefs.jump_on_turn = val;
+          patchState({ reader_prefs: { jump_on_turn: val } }).catch(() => {});
+        }
+      );
+
+      const speedRow = el("div", "reader-setting-row");
+      speedRow.appendChild(el("span", "reader-setting-label", "Scroll Speed"));
+      const rangeWrap = el("div", "reader-range-wrap");
+      const speedRange = el("input", "reader-range");
+      speedRange.type = "range";
+      speedRange.min = "1";
+      speedRange.max = "10";
+      speedRange.step = "1";
+      speedRange.value = String(prefs.scroll_speed || 4);
+      const speedVal = el("span", "reader-setting-label", String(speedRange.value));
+      speedRange.addEventListener("input", () => {
+        prefs.scroll_speed = parseInt(speedRange.value, 10) || 4;
+        speedVal.textContent = String(prefs.scroll_speed);
+      });
+      speedRange.addEventListener("change", () => {
+        patchState({ reader_prefs: { scroll_speed: prefs.scroll_speed } }).catch(() => {});
+      });
+      rangeWrap.appendChild(speedRange);
+      rangeWrap.appendChild(speedVal);
+      speedRow.appendChild(rangeWrap);
+      modal.appendChild(speedRow);
+
+      const shortcuts = el("div", "reader-shortcuts");
+      shortcuts.appendChild(el("div", "reader-shortcuts-title", "Keyboard Shortcuts"));
+      [
+        ["W, ↑", "Scroll up"],
+        ["A, ←", "Back one page"],
+        ["S, ↓", "Scroll down"],
+        ["D, →", "Forward one page"],
+        ["F", "Toggle image scaling"],
+        ["Shift", "Scroll / skip faster"],
+        ["+, -", "Zoom in / out"],
+        ["Esc", "Close / back to gallery"],
+      ].forEach(([keys, desc]) => {
+        const sRow = el("div", "reader-shortcut-row");
+        sRow.appendChild(el("span", "reader-kbd", keys));
+        sRow.appendChild(el("span", "", desc));
+        shortcuts.appendChild(sRow);
+      });
+      modal.appendChild(shortcuts);
+
+      backdrop.addEventListener("click", (ev) => {
+        if (ev.target === backdrop) closeModal();
+      });
+      backdrop.appendChild(modal);
+      document.body.appendChild(backdrop);
+      activeModal = backdrop;
+    };
+
+    for (const ref of barRefs) {
+      ref.firstBtn.addEventListener("click", () => goToPage(1));
+      ref.prevBtn.addEventListener("click", (ev) => goToPage(currentPage - (ev.shiftKey ? 5 : 1)));
+      ref.nextBtn.addEventListener("click", (ev) => goToPage(currentPage + (ev.shiftKey ? 5 : 1)));
+      ref.lastBtn.addEventListener("click", () => goToPage(total));
+      ref.pageIndicator.addEventListener("click", openJumpDialog);
+      ref.settingsBtn.addEventListener("click", openSettingsDialog);
+    }
 
     drawStage();
 
     const onKey = (ev) => {
       if (!appEl.classList.contains("reader-mode")) return;
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-      if (ev.key === "ArrowRight" || ev.key.toLowerCase() === "d") {
-        ev.preventDefault();
-        goToPage(currentPage + 1);
-      } else if (ev.key === "ArrowLeft" || ev.key.toLowerCase() === "a") {
-        ev.preventDefault();
-        goToPage(currentPage - 1);
-      } else if (ev.key.toLowerCase() === "m") {
-        ev.preventDefault();
-        modeBtn.click();
-      } else if (ev.key.toLowerCase() === "f") {
-        ev.preventDefault();
-        if (!document.fullscreenElement) {
-          document.documentElement.requestFullscreen?.().catch(() => {});
-        } else {
-          document.exitFullscreen?.().catch(() => {});
+      if (ev.key === "Escape") {
+        if (activeModal) {
+          ev.preventDefault();
+          closeModal();
+          return;
         }
-      } else if (ev.key === "Escape" && !document.fullscreenElement) {
         window.location.hash = `#/g/${encodeURIComponent(key)}`;
+        return;
+      }
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+
+      const k = ev.key.toLowerCase();
+      const scrollStep = (prefs.scroll_speed || 4) * 45 * (ev.shiftKey ? 2.5 : 1);
+      const pageStep = ev.shiftKey ? 5 : 1;
+
+      if (ev.key === "ArrowRight" || k === "d") {
+        ev.preventDefault();
+        goToPage(currentPage + pageStep);
+      } else if (ev.key === "ArrowLeft" || k === "a") {
+        ev.preventDefault();
+        goToPage(currentPage - pageStep);
+      } else if (ev.key === "ArrowUp" || k === "w") {
+        ev.preventDefault();
+        window.scrollBy({ top: -scrollStep, behavior: "auto" });
+      } else if (ev.key === "ArrowDown" || k === "s") {
+        ev.preventDefault();
+        window.scrollBy({ top: scrollStep, behavior: "auto" });
+      } else if (k === "f") {
+        ev.preventDefault();
+        prefs.fit = prefs.fit === "width" ? "height" : "width";
+        stage.className = `reader-stage fit-${prefs.fit}`;
+        applyZoomToStage();
+        patchState({ reader_prefs: { fit: prefs.fit } }).catch(() => {});
+      } else if (ev.key === "+" || ev.key === "=") {
+        ev.preventDefault();
+        prefs.zoom = Math.min(300, (prefs.zoom || 100) + 20);
+        applyZoomToStage();
+        patchState({ reader_prefs: { zoom: prefs.zoom } }).catch(() => {});
+      } else if (ev.key === "-" || ev.key === "_") {
+        ev.preventDefault();
+        prefs.zoom = Math.max(100, (prefs.zoom || 100) - 20);
+        applyZoomToStage();
+        patchState({ reader_prefs: { zoom: prefs.zoom } }).catch(() => {});
       }
     };
     store.keyHandler = onKey;

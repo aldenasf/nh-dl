@@ -6,6 +6,8 @@ export const WEB_STATE_FILE = '.nh_dl_web.json';
 
 const VALID_MODES = new Set(['vertical', 'single']);
 const VALID_FITS = new Set(['width', 'height', 'original']);
+const VALID_PAGE_TURNING = new Set(['right', 'left', 'entire']);
+const VALID_JUMP_ON_TURN = new Set(['image', 'controls', 'none']);
 const VALID_CENSOR_MODES = new Set(['show', 'hover', 'full']);
 const MAX_UNSTARRED_HISTORY = 15;
 
@@ -22,6 +24,10 @@ export interface WebReaderState {
   reader_prefs: {
     mode: string;
     fit: string;
+    page_turning: string;
+    zoom: number;
+    jump_on_turn: string;
+    scroll_speed: number;
   };
   censor_mode: string;
   search_history: SearchHistoryEntry[];
@@ -35,6 +41,10 @@ export function defaultWebState(): WebReaderState {
     reader_prefs: {
       mode: 'vertical',
       fit: 'width',
+      page_turning: 'right',
+      zoom: 100,
+      jump_on_turn: 'image',
+      scroll_speed: 4,
     },
     censor_mode: 'show',
     search_history: [],
@@ -111,6 +121,28 @@ export function normalizeWebState(raw: unknown): WebReaderState {
     }
     if (typeof prefs.fit === 'string' && VALID_FITS.has(prefs.fit)) {
       state.reader_prefs.fit = prefs.fit;
+    }
+    if (typeof prefs.page_turning === 'string' && VALID_PAGE_TURNING.has(prefs.page_turning)) {
+      state.reader_prefs.page_turning = prefs.page_turning;
+    }
+    if (
+      typeof prefs.zoom === 'number' &&
+      Number.isInteger(prefs.zoom) &&
+      prefs.zoom >= 100 &&
+      prefs.zoom <= 300
+    ) {
+      state.reader_prefs.zoom = prefs.zoom;
+    }
+    if (typeof prefs.jump_on_turn === 'string' && VALID_JUMP_ON_TURN.has(prefs.jump_on_turn)) {
+      state.reader_prefs.jump_on_turn = prefs.jump_on_turn;
+    }
+    if (
+      typeof prefs.scroll_speed === 'number' &&
+      Number.isInteger(prefs.scroll_speed) &&
+      prefs.scroll_speed >= 1 &&
+      prefs.scroll_speed <= 10
+    ) {
+      state.reader_prefs.scroll_speed = prefs.scroll_speed;
     }
   }
 
@@ -202,6 +234,28 @@ export async function updateWebState(
     }
     if (typeof prefs.fit === 'string' && VALID_FITS.has(prefs.fit)) {
       current.reader_prefs.fit = prefs.fit;
+    }
+    if (typeof prefs.page_turning === 'string' && VALID_PAGE_TURNING.has(prefs.page_turning)) {
+      current.reader_prefs.page_turning = prefs.page_turning;
+    }
+    if (
+      typeof prefs.zoom === 'number' &&
+      Number.isInteger(prefs.zoom) &&
+      prefs.zoom >= 100 &&
+      prefs.zoom <= 300
+    ) {
+      current.reader_prefs.zoom = prefs.zoom;
+    }
+    if (typeof prefs.jump_on_turn === 'string' && VALID_JUMP_ON_TURN.has(prefs.jump_on_turn)) {
+      current.reader_prefs.jump_on_turn = prefs.jump_on_turn;
+    }
+    if (
+      typeof prefs.scroll_speed === 'number' &&
+      Number.isInteger(prefs.scroll_speed) &&
+      prefs.scroll_speed >= 1 &&
+      prefs.scroll_speed <= 10
+    ) {
+      current.reader_prefs.scroll_speed = prefs.scroll_speed;
     }
   }
 
