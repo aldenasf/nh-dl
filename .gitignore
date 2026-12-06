@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.test-dist/
+.env
+downloads/
+failed_codes.txt
+favorites.txt
+.nh_dl.json
+.nh_dl_web.json
+.vscode/
+*.log

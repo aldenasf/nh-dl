@@ -1,0 +1,45 @@
+{
+  "name": "nh-dl",
+  "version": "1.0.0",
+  "description": "Cross-platform CLI batch downloader and local offline web reader for nhentai galleries",
+  "type": "module",
+  "bin": {
+    "nh-dl": "./dist/bin/cli.js"
+  },
+  "files": [
+    "dist/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "nhentai",
+    "cli",
+    "downloader",
+    "pdf",
+    "manga-reader"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-dist/tests/*.test.js",
+    "prepublishOnly": "npm run lint && npm test"
+  },
+  "dependencies": {
+    "@inquirer/prompts": "^7.10.1",
+    "@jsquash/webp": "^1.5.0",
+    "chalk": "^5.6.2",
+    "commander": "^13.1.0",
+    "dotenv": "^18.0.10",
+    "fast-png": "^8.0.0",
+    "pdf-lib": "^1.17.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.0",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.3"
+  }
+}
