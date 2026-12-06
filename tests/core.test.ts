@@ -130,6 +130,20 @@ describe('CLI code parsing', () => {
         assert.equal(favExport.exportFile, 'my_favs.txt');
         assert.equal(favExport.apiKey, 'saved-key');
 
+        const favServePin = await getArgs(['node', 'nh-dl', 'fav', '--serve', '--pin', '1234'], {
+            exitOverride: true,
+            userConfigPath: cfgPath,
+        });
+        assert.equal(favServePin.mode, 'download_favorites');
+        assert.equal(favServePin.serve, true);
+        assert.equal(favServePin.pin, '1234');
+
+        const favServeAuth = await getArgs(
+            ['node', 'nh-dl', 'favorites', '--serve', '--auth', '5678'],
+            { exitOverride: true, userConfigPath: cfgPath },
+        );
+        assert.equal(favServeAuth.pin, '5678');
+
         const setupCfg = await getArgs(
             ['node', 'nh-dl', 'setup', '--api-key', 'new-key', '--fast-pdf'],
             { exitOverride: true, userConfigPath: cfgPath },

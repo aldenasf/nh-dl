@@ -150,7 +150,7 @@ nh-dl setup --api-key YOUR_KEY --fast-pdf
 | `--port <port>` | Port for local web reader (default: `17013`) |
 | `--host <addr>` | Bind address for web reader (default: `127.0.0.1`) |
 | `--expose` | Expose web reader to local network (`0.0.0.0`) |
-| `--pin <pin>` | Require a PIN/password to access the web reader (`download` and `search`) |
+| `--pin <pin>` | Require a PIN/password to access the web reader |
 | `--auth <pin>` | Alias for `--pin` |
 
 ## Authentication & Configuration

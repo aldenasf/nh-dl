@@ -480,6 +480,7 @@ export async function getArgs(
             port: resolved.port,
             host: resolved.host,
             expose: resolved.expose,
+            pin: resolved.pin,
         };
     });
 
