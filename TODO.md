@@ -24,7 +24,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 
 - [x] **Support `.cbz` archives in `serve` (`src/web/library.ts`, `src/web/server.ts`)**
   - `LibraryIndex` currently only indexes image folders and `.pdf` files, leaving galleries downloaded with `-f cbz` invisible in the web reader. Add CBZ indexing, `ComicInfo.xml` metadata fallback, and on-the-fly page extraction/streaming.
-- [ ] **Auto-refresh library in the browser during `--serve` downloads (`src/web/static/app.js`, `src/web/server.ts`)**
+- [x] **Auto-refresh library in the browser during `--serve` downloads (`src/web/static/app.js`, `src/web/server.ts`)**
   - `downloadCodesList` calls `runningWeb?.library.rescan()` after each gallery completes, but the frontend only fetches `/api/galleries` on initial load or when manually clicking Rescan in Settings. Add SSE/polling or a quick refresh button in the main toolbar.
 - [ ] **Use natural/numeric sorting for page filenames (`src/storage.ts`, `src/web/library.ts`, `src/pdf.ts`, `src/cbz.ts`)**
   - Sorting currently uses `localeCompare` without `{ numeric: true }`, which orders non-zero-padded external galleries (e.g., `1.jpg`, `2.jpg`, `10.jpg`) incorrectly.

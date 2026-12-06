@@ -18,6 +18,7 @@
     details: new Map(),
     outputDir: "",
     locked: false,
+    eventSource: null,
     state: {
       library_dir: null,
       bookmarks: [],
@@ -2237,6 +2238,28 @@
     input.focus();
   }
 
+  function connectLibraryEvents() {
+    if (store.eventSource) {
+      store.eventSource.close();
+      store.eventSource = null;
+    }
+    if (typeof EventSource === "undefined") return;
+    const es = new EventSource("/api/events");
+    es.addEventListener("library-updated", async () => {
+      try {
+        const data = await apiJson("/api/galleries");
+        setGalleries(data.galleries);
+        if (data.output_dir) store.outputDir = data.output_dir;
+        if (!appEl.classList.contains("reader-mode")) {
+          renderCurrentRoute();
+        }
+      } catch {
+        // Ignore transient refresh errors
+      }
+    });
+    store.eventSource = es;
+  }
+
   async function init() {
     try {
       const data = await apiJson("/api/galleries");
@@ -2248,6 +2271,7 @@
       if (data.state) store.state = data.state;
       applyCensorMode(store.state.censor_mode || "show");
       updateFavCount();
+      connectLibraryEvents();
       renderCurrentRoute();
     } catch (err) {
       if (String(err.message).includes("Authentication required")) {

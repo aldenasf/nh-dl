@@ -209,6 +209,40 @@ describe('Web server HTTP API and security', () => {
         assert.equal(await pageRes.text(), 'cbz-page-1');
     });
 
+    it('streams library-updated SSE events on /api/events', async () => {
+        const root = await makeTmpDir();
+        const downloadsDir = path.join(root, 'downloads');
+        await fs.mkdir(downloadsDir, { recursive: true });
+
+        const { server, notifyLibraryUpdated } = createWebServer({
+            outputDir: downloadsDir,
+            statePath: path.join(root, '.nh_dl_web.json'),
+        });
+        activeServers.push(server);
+
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const port = (server.address() as AddressInfo).port;
+        const base = `http://127.0.0.1:${port}`;
+
+        const ac = new AbortController();
+        const res = await fetch(`${base}/api/events`, { signal: ac.signal });
+        assert.equal(res.status, 200);
+        assert.ok(res.headers.get('content-type')?.includes('text/event-stream'));
+
+        const reader = res.body?.getReader();
+        assert.ok(reader);
+        const decoder = new TextDecoder();
+
+        const first = await reader.read();
+        assert.ok(decoder.decode(first.value).includes(': connected'));
+
+        notifyLibraryUpdated();
+        const second = await reader.read();
+        assert.ok(decoder.decode(second.value).includes('event: library-updated'));
+
+        ac.abort();
+    });
+
     it('enforces PIN via in-page /api/auth cookie and Basic Auth', async () => {
         const root = await makeTmpDir();
         const { server } = createWebServer({

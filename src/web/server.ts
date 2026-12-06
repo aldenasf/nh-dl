@@ -182,6 +182,7 @@ export function isLoopbackAddress(addr: string | undefined): boolean {
 export function createWebServer(options: WebServerOptions): {
     server: http.Server;
     library: LibraryIndex;
+    notifyLibraryUpdated: () => void;
 } {
     const statePath = options.statePath ?? WEB_STATE_FILE;
     const staticDir = options.staticDir ?? STATIC_DIR;
@@ -199,6 +200,13 @@ export function createWebServer(options: WebServerOptions): {
 
     const library = new LibraryIndex(effectiveDir);
     let stateQueue: Promise<unknown> = Promise.resolve();
+    const sseClients = new Set<http.ServerResponse>();
+    const notifyLibraryUpdated = () => {
+        const payload = `event: library-updated\ndata: ${JSON.stringify({ count: library.entries.size })}\n\n`;
+        for (const client of sseClients) {
+            client.write(payload);
+        }
+    };
 
     const enqueueState = <T>(fn: () => Promise<T>): Promise<T> => {
         const next = stateQueue.then(fn, fn);
@@ -246,6 +254,20 @@ export function createWebServer(options: WebServerOptions): {
 
             if (options.pin && !isPublicAsset && !isAuthorized(req, options.pin, sessionToken)) {
                 sendJson(res, 401, { error: 'Authentication required' });
+                return;
+            }
+
+            if (method === 'GET' && pathname === '/api/events') {
+                res.writeHead(200, {
+                    'Content-Type': 'text/event-stream; charset=utf-8',
+                    'Cache-Control': 'no-cache',
+                    Connection: 'keep-alive',
+                });
+                res.write(': connected\n\n');
+                sseClients.add(res);
+                req.on('close', () => {
+                    sseClients.delete(res);
+                });
                 return;
             }
 
@@ -312,6 +334,7 @@ export function createWebServer(options: WebServerOptions): {
                     return;
                 }
                 const count = library.rescan();
+                notifyLibraryUpdated();
                 const resolvedDir = fsSync.existsSync(library.outputDir)
                     ? path.resolve(library.outputDir)
                     : library.outputDir;
@@ -364,6 +387,7 @@ export function createWebServer(options: WebServerOptions): {
 
                 library.outputDir = target;
                 const count = library.rescan();
+                notifyLibraryUpdated();
                 const state = await enqueueState(() =>
                     updateWebState({ library_dir: target }, statePath),
                 );
@@ -477,7 +501,16 @@ export function createWebServer(options: WebServerOptions): {
         }
     });
 
-    return { server, library };
+    const origClose = server.close.bind(server);
+    server.close = ((cb?: (err?: Error) => void) => {
+        for (const client of sseClients) {
+            client.end();
+        }
+        sseClients.clear();
+        return origClose(cb);
+    }) as typeof server.close;
+
+    return { server, library, notifyLibraryUpdated };
 }
 
 function getLanAddresses(): string[] {
@@ -497,6 +530,7 @@ function getLanAddresses(): string[] {
 export interface RunningWebServer {
     server: http.Server;
     library: LibraryIndex;
+    notifyLibraryUpdated: () => void;
     close: () => Promise<void>;
 }
 
@@ -519,7 +553,7 @@ export async function startWebServer(params: {
     } = params;
 
     const host = params.host || (expose ? '0.0.0.0' : '127.0.0.1');
-    const { server, library } = createWebServer({
+    const { server, library, notifyLibraryUpdated } = createWebServer({
         outputDir,
         statePath,
         useSavedLibraryDir,
@@ -569,6 +603,7 @@ export async function startWebServer(params: {
     return {
         server,
         library,
+        notifyLibraryUpdated,
         close: () => new Promise<void>((resolve) => server.close(() => resolve())),
     };
 }

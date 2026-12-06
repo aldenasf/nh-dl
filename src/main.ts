@@ -125,7 +125,10 @@ export async function downloadCodesList(
                 const entry = logBuffer.add('success', index, total, code, message);
                 progress.logLine(logBuffer.formatEntry(entry));
                 succeeded += 1;
-                runningWeb?.library.rescan();
+                if (runningWeb) {
+                    runningWeb.library.rescan();
+                    runningWeb.notifyLibraryUpdated();
+                }
             } else {
                 const entry = logBuffer.add('error', index, total, code, message);
                 progress.logLine(logBuffer.formatEntry(entry));
