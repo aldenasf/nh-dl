@@ -378,14 +378,20 @@ function getLanAddresses(): string[] {
   return ips;
 }
 
-export async function serveWebUi(params: {
+export interface RunningWebServer {
+  server: http.Server;
+  library: LibraryIndex;
+  close: () => Promise<void>;
+}
+
+export async function startWebServer(params: {
   outputDir: string;
   port?: number;
   host?: string;
   expose?: boolean;
   statePath?: string;
   useSavedLibraryDir?: boolean;
-}): Promise<void> {
+}): Promise<RunningWebServer> {
   const {
     outputDir,
     port = DEFAULT_WEB_PORT,
@@ -438,9 +444,26 @@ export async function serveWebUi(params: {
     );
   }
 
+  return {
+    server,
+    library,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+export async function serveWebUi(params: {
+  outputDir: string;
+  port?: number;
+  host?: string;
+  expose?: boolean;
+  statePath?: string;
+  useSavedLibraryDir?: boolean;
+}): Promise<void> {
+  const running = await startWebServer(params);
+
   await new Promise<void>((resolve) => {
     const shutdown = () => {
-      server.close(() => resolve());
+      void running.close().then(resolve);
     };
     process.once('SIGINT', shutdown);
     process.once('SIGTERM', shutdown);

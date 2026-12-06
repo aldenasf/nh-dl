@@ -396,6 +396,13 @@ export async function promptInteractive(): Promise<CliConfig> {
     }),
   ).trim();
 
+  const serve = guardCancel(
+    await clack.confirm({
+      message: 'Launch local web reader while downloading?',
+      initialValue: false,
+    }),
+  );
+
   return confirmSummaryAndStart({
     mode: 'download_file',
     interactive: true,
@@ -406,5 +413,7 @@ export async function promptInteractive(): Promise<CliConfig> {
     flat,
     concurrency: Number.parseInt(concStr || String(state.concurrency), 10),
     saveInfo: true,
+    serve,
+    port: DEFAULT_WEB_PORT,
   });
 }

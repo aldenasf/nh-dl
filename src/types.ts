@@ -76,5 +76,6 @@ export interface CliConfig {
   port?: number;
   host?: string;
   expose?: boolean;
+  serve?: boolean;
   pdfEngine?: PdfEngineChoice;
 }

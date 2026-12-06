@@ -20,7 +20,7 @@ import {
   ResizeAwareProgress,
   SpinnerStatus,
 } from './ui.js';
-import { serveWebUi } from './web/server.js';
+import { type RunningWebServer, serveWebUi, startWebServer } from './web/server.js';
 
 async function warnIfWasmPdf(config: CliConfig): Promise<void> {
   if (config.interactive) return;
@@ -37,6 +37,17 @@ export async function downloadCodesList(
   precomputedCompleted?: Set<number>,
 ): Promise<void> {
   await warnIfWasmPdf(config);
+
+  let runningWeb: RunningWebServer | null = null;
+  if (config.serve) {
+    runningWeb = await startWebServer({
+      outputDir: config.output,
+      port: config.port,
+      host: config.host,
+      expose: config.expose,
+      useSavedLibraryDir: false,
+    });
+  }
 
   const total = codes.length;
   const outputDir = config.output;
@@ -96,6 +107,7 @@ export async function downloadCodesList(
         const entry = logBuffer.add('success', index, total, code, message);
         progress.logLine(logBuffer.formatEntry(entry));
         succeeded += 1;
+        runningWeb?.library.rescan();
       } else {
         const entry = logBuffer.add('error', index, total, code, message);
         progress.logLine(logBuffer.formatEntry(entry));
@@ -122,6 +134,17 @@ export async function downloadCodesList(
     outputDir,
     failedFile,
   });
+
+  if (runningWeb) {
+    printInfo('Batch finished. Web reader is still running (Press Ctrl+C to stop).');
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        void runningWeb?.close().then(resolve);
+      };
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
+    });
+  }
 }
 
 async function createAuthenticatedUser(config: CliConfig): Promise<{

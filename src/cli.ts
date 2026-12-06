@@ -178,7 +178,11 @@ export async function getArgs(argv: string[] = process.argv): Promise<CliConfig>
     };
   }
 
-  if (opts.serve) {
+  const hasDownloadSource = Boolean(
+    opts.downloadFavorites || opts.input || opts.codes || (opts.last && base.input),
+  );
+
+  if (opts.serve && !hasDownloadSource && !opts.exportFavorites) {
     return {
       mode: 'serve',
       output,
@@ -225,6 +229,10 @@ export async function getArgs(argv: string[] = process.argv): Promise<CliConfig>
       token,
       apiKey,
       pdfEngine,
+      serve: Boolean(opts.serve),
+      port,
+      host: opts.host,
+      expose: Boolean(opts.expose),
     };
   }
 
@@ -246,5 +254,9 @@ export async function getArgs(argv: string[] = process.argv): Promise<CliConfig>
     concurrency,
     saveInfo,
     pdfEngine,
+    serve: Boolean(opts.serve),
+    port,
+    host: opts.host,
+    expose: Boolean(opts.expose),
   };
 }
