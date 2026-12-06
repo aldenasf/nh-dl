@@ -309,13 +309,6 @@ export function createWebServer(options: WebServerOptions): {
                 return;
             }
 
-            if (method === 'POST' && pathname === '/api/browse-folder') {
-                sendJson(res, 501, {
-                    error: 'Folder picker unavailable in CLI web server; enter the path directly.',
-                });
-                return;
-            }
-
             if (method === 'POST' && pathname === '/api/library-dir') {
                 let payload: Record<string, unknown> | null;
                 try {

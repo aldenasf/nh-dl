@@ -126,7 +126,10 @@
   function parseRoute() {
     const raw = (window.location.hash || "#/").slice(1);
     const [pathPart, queryPart = ""] = raw.split("?");
-    const segments = pathPart.split("/").filter(Boolean).map(decodeURIComponent);
+    const segments = pathPart
+      .split("/")
+      .filter(Boolean)
+      .map(decodeURIComponent);
     const params = new URLSearchParams(queryPart);
     return { segments, params };
   }
@@ -162,25 +165,87 @@
     tag: { field: "tags", badge: "TAG", cls: "sd-badge-tag" },
     artist: { field: "artists", badge: "ARTIST", cls: "sd-badge-artist" },
     parody: { field: "parodies", badge: "PARODY", cls: "sd-badge-parody" },
-    character: { field: "characters", badge: "CHARACTER", cls: "sd-badge-character" },
+    character: {
+      field: "characters",
+      badge: "CHARACTER",
+      cls: "sd-badge-character",
+    },
     group: { field: "groups", badge: "GROUP", cls: "sd-badge-group" },
-    language: { field: "languages", badge: "LANGUAGE", cls: "sd-badge-language" },
+    language: {
+      field: "languages",
+      badge: "LANGUAGE",
+      cls: "sd-badge-language",
+    },
     lang: { field: "languages", badge: "LANGUAGE", cls: "sd-badge-language" },
-    category: { field: "categories", badge: "CATEGORY", cls: "sd-badge-category" },
+    category: {
+      field: "categories",
+      badge: "CATEGORY",
+      cls: "sd-badge-category",
+    },
   };
 
   const SYNTAX_HINTS = [
     { label: "tag:...", insert: "tag:", cursorBack: 0, desc: "Filter by tag" },
-    { label: "artist:...", insert: "artist:", cursorBack: 0, desc: "Filter by artist" },
-    { label: "parody:...", insert: "parody:", cursorBack: 0, desc: "Filter by parody" },
-    { label: "character:...", insert: "character:", cursorBack: 0, desc: "Filter by character" },
-    { label: "group:...", insert: "group:", cursorBack: 0, desc: "Filter by group" },
-    { label: "language:...", insert: "language:", cursorBack: 0, desc: "Filter by language" },
-    { label: "category:...", insert: "category:", cursorBack: 0, desc: "Filter by category" },
-    { label: "pages:N", insert: "pages:", cursorBack: 0, desc: "Filter by page count" },
-    { label: "uploaded:Nd", insert: "uploaded:", cursorBack: 0, desc: "Filter by download date" },
-    { label: 'title:"..."', insert: 'title:""', cursorBack: 1, desc: "Search title text" },
-    { label: 'jtitle:"..."', insert: 'jtitle:""', cursorBack: 1, desc: "Search Japanese title" },
+    {
+      label: "artist:...",
+      insert: "artist:",
+      cursorBack: 0,
+      desc: "Filter by artist",
+    },
+    {
+      label: "parody:...",
+      insert: "parody:",
+      cursorBack: 0,
+      desc: "Filter by parody",
+    },
+    {
+      label: "character:...",
+      insert: "character:",
+      cursorBack: 0,
+      desc: "Filter by character",
+    },
+    {
+      label: "group:...",
+      insert: "group:",
+      cursorBack: 0,
+      desc: "Filter by group",
+    },
+    {
+      label: "language:...",
+      insert: "language:",
+      cursorBack: 0,
+      desc: "Filter by language",
+    },
+    {
+      label: "category:...",
+      insert: "category:",
+      cursorBack: 0,
+      desc: "Filter by category",
+    },
+    {
+      label: "pages:N",
+      insert: "pages:",
+      cursorBack: 0,
+      desc: "Filter by page count",
+    },
+    {
+      label: "uploaded:Nd",
+      insert: "uploaded:",
+      cursorBack: 0,
+      desc: "Filter by download date",
+    },
+    {
+      label: 'title:"..."',
+      insert: 'title:""',
+      cursorBack: 1,
+      desc: "Search title text",
+    },
+    {
+      label: 'jtitle:"..."',
+      insert: 'jtitle:""',
+      cursorBack: 1,
+      desc: "Search Japanese title",
+    },
   ];
 
   function tokenizeQuery(str) {
@@ -229,7 +294,14 @@
       const value = unwrapQuotes(rawVal);
       return { raw, negated, prefix, rawVal, value, hasQuotes };
     }
-    return { raw, negated, prefix: null, rawVal: body, value: unwrapQuotes(body), hasQuotes: body.includes('"') };
+    return {
+      raw,
+      negated,
+      prefix: null,
+      rawVal: body,
+      value: unwrapQuotes(body),
+      hasQuotes: body.includes('"'),
+    };
   }
 
   function getTokenAtCursor(str, cursorPos) {
@@ -263,7 +335,10 @@
   }
 
   function matchUploadedDays(downloadedAt, expr) {
-    const m = expr.trim().toLowerCase().match(/^(\d+)\s*d?$/);
+    const m = expr
+      .trim()
+      .toLowerCase()
+      .match(/^(\d+)\s*d?$/);
     if (!m) return true;
     const days = parseInt(m[1], 10);
     if (!downloadedAt) return false;
@@ -282,7 +357,8 @@
         return list.some((item) => item.includes(val));
       }
       if (parsed.prefix === "title") {
-        const hay = `${g.display_title || ""} ${g.title?.english || ""} ${g.title?.pretty || ""}`.toLowerCase();
+        const hay =
+          `${g.display_title || ""} ${g.title?.english || ""} ${g.title?.pretty || ""}`.toLowerCase();
         return hay.includes(val);
       }
       if (parsed.prefix === "jtitle") {
@@ -336,7 +412,15 @@
   function filterAndSortGalleries({ favoritesOnly, params }) {
     const bmarks = bookmarkSet();
     const q = params.get("q") || "";
-    const facetFields = ["tag", "artist", "parody", "character", "group", "language", "category"];
+    const facetFields = [
+      "tag",
+      "artist",
+      "parody",
+      "character",
+      "group",
+      "language",
+      "category",
+    ];
     const fieldPlural = {
       tag: "tags",
       artist: "artists",
@@ -378,7 +462,10 @@
         return dir * ta.localeCompare(tb);
       });
     } else {
-      list.sort((a, b) => dir * (a.downloaded_at || "").localeCompare(b.downloaded_at || ""));
+      list.sort(
+        (a, b) =>
+          dir * (a.downloaded_at || "").localeCompare(b.downloaded_at || ""),
+      );
     }
 
     return list;
@@ -386,7 +473,9 @@
 
   function primaryLanguage(langs) {
     if (!langs || !langs.length) return "";
-    const filtered = langs.filter((l) => !["translated", "rewrite"].includes(l.toLowerCase()));
+    const filtered = langs.filter(
+      (l) => !["translated", "rewrite"].includes(l.toLowerCase()),
+    );
     return (filtered[0] || langs[0] || "").toLowerCase();
   }
 
@@ -403,38 +492,106 @@
     if (!lang) return null;
 
     if (lang === "english") {
-      const svg = svgEl("svg", { viewBox: "0 0 60 36", class: "card-flag", "aria-label": "English" });
-      svg.appendChild(svgEl("rect", { width: 60, height: 36, fill: "#012169" }));
-      svg.appendChild(svgEl("path", { d: "M0,0 L60,36 M60,0 L0,36", stroke: "#fff", "stroke-width": 7 }));
-      svg.appendChild(svgEl("path", { d: "M0,0 L60,36 M60,0 L0,36", stroke: "#C8102E", "stroke-width": 4 }));
-      svg.appendChild(svgEl("path", { d: "M30,0 V36 M0,18 H60", stroke: "#fff", "stroke-width": 11 }));
-      svg.appendChild(svgEl("path", { d: "M30,0 V36 M0,18 H60", stroke: "#C8102E", "stroke-width": 6.5 }));
+      const svg = svgEl("svg", {
+        viewBox: "0 0 60 36",
+        class: "card-flag",
+        "aria-label": "English",
+      });
+      svg.appendChild(
+        svgEl("rect", { width: 60, height: 36, fill: "#012169" }),
+      );
+      svg.appendChild(
+        svgEl("path", {
+          d: "M0,0 L60,36 M60,0 L0,36",
+          stroke: "#fff",
+          "stroke-width": 7,
+        }),
+      );
+      svg.appendChild(
+        svgEl("path", {
+          d: "M0,0 L60,36 M60,0 L0,36",
+          stroke: "#C8102E",
+          "stroke-width": 4,
+        }),
+      );
+      svg.appendChild(
+        svgEl("path", {
+          d: "M30,0 V36 M0,18 H60",
+          stroke: "#fff",
+          "stroke-width": 11,
+        }),
+      );
+      svg.appendChild(
+        svgEl("path", {
+          d: "M30,0 V36 M0,18 H60",
+          stroke: "#C8102E",
+          "stroke-width": 6.5,
+        }),
+      );
       return svg;
     }
 
     if (lang === "japanese") {
-      const svg = svgEl("svg", { viewBox: "0 0 60 40", class: "card-flag", "aria-label": "Japanese" });
-      svg.appendChild(svgEl("rect", { width: 60, height: 40, fill: "#ffffff" }));
-      svg.appendChild(svgEl("circle", { cx: 30, cy: 20, r: 11.5, fill: "#bc002d" }));
+      const svg = svgEl("svg", {
+        viewBox: "0 0 60 40",
+        class: "card-flag",
+        "aria-label": "Japanese",
+      });
+      svg.appendChild(
+        svgEl("rect", { width: 60, height: 40, fill: "#ffffff" }),
+      );
+      svg.appendChild(
+        svgEl("circle", { cx: 30, cy: 20, r: 11.5, fill: "#bc002d" }),
+      );
       return svg;
     }
 
     if (lang === "chinese") {
-      const svg = svgEl("svg", { viewBox: "0 0 60 40", class: "card-flag", "aria-label": "Chinese" });
-      svg.appendChild(svgEl("rect", { width: 60, height: 40, fill: "#de2910" }));
-      svg.appendChild(svgEl("polygon", { points: "12,5 13.8,10.5 19.5,10.5 14.9,13.9 16.6,19.4 12,16 7.4,19.4 9.1,13.9 4.5,10.5 10.2,10.5", fill: "#ffde00" }));
-      svg.appendChild(svgEl("circle", { cx: 23, cy: 6, r: 1.5, fill: "#ffde00" }));
-      svg.appendChild(svgEl("circle", { cx: 26, cy: 10, r: 1.5, fill: "#ffde00" }));
-      svg.appendChild(svgEl("circle", { cx: 26, cy: 15, r: 1.5, fill: "#ffde00" }));
-      svg.appendChild(svgEl("circle", { cx: 23, cy: 19, r: 1.5, fill: "#ffde00" }));
+      const svg = svgEl("svg", {
+        viewBox: "0 0 60 40",
+        class: "card-flag",
+        "aria-label": "Chinese",
+      });
+      svg.appendChild(
+        svgEl("rect", { width: 60, height: 40, fill: "#de2910" }),
+      );
+      svg.appendChild(
+        svgEl("polygon", {
+          points:
+            "12,5 13.8,10.5 19.5,10.5 14.9,13.9 16.6,19.4 12,16 7.4,19.4 9.1,13.9 4.5,10.5 10.2,10.5",
+          fill: "#ffde00",
+        }),
+      );
+      svg.appendChild(
+        svgEl("circle", { cx: 23, cy: 6, r: 1.5, fill: "#ffde00" }),
+      );
+      svg.appendChild(
+        svgEl("circle", { cx: 26, cy: 10, r: 1.5, fill: "#ffde00" }),
+      );
+      svg.appendChild(
+        svgEl("circle", { cx: 26, cy: 15, r: 1.5, fill: "#ffde00" }),
+      );
+      svg.appendChild(
+        svgEl("circle", { cx: 23, cy: 19, r: 1.5, fill: "#ffde00" }),
+      );
       return svg;
     }
 
     if (lang === "korean") {
-      const svg = svgEl("svg", { viewBox: "0 0 60 40", class: "card-flag", "aria-label": "Korean" });
-      svg.appendChild(svgEl("rect", { width: 60, height: 40, fill: "#ffffff" }));
-      svg.appendChild(svgEl("path", { d: "M21,20 A9,9 0 0,1 39,20 Z", fill: "#cd2e3a" }));
-      svg.appendChild(svgEl("path", { d: "M21,20 A9,9 0 0,0 39,20 Z", fill: "#0047a0" }));
+      const svg = svgEl("svg", {
+        viewBox: "0 0 60 40",
+        class: "card-flag",
+        "aria-label": "Korean",
+      });
+      svg.appendChild(
+        svgEl("rect", { width: 60, height: 40, fill: "#ffffff" }),
+      );
+      svg.appendChild(
+        svgEl("path", { d: "M21,20 A9,9 0 0,1 39,20 Z", fill: "#cd2e3a" }),
+      );
+      svg.appendChild(
+        svgEl("path", { d: "M21,20 A9,9 0 0,0 39,20 Z", fill: "#0047a0" }),
+      );
       return svg;
     }
 
@@ -466,7 +623,8 @@
 
     const prog = store.state.progress?.[g.key];
     if (prog && g.page_count > 0) {
-      const label = prog.page >= g.page_count ? "Read" : `${prog.page}/${g.page_count}`;
+      const label =
+        prog.page >= g.page_count ? "Read" : `${prog.page}/${g.page_count}`;
       coverWrap.appendChild(el("span", "badge-progress", label));
     } else if (g.page_count > 0) {
       coverWrap.appendChild(el("span", "badge-progress", `${g.page_count}p`));
@@ -505,7 +663,11 @@
     const start = Math.max(1, pageNum - 3);
     const end = Math.min(totalPages, pageNum + 3);
     for (let p = start; p <= end; p++) {
-      const btn = el("button", `page-btn${p === pageNum ? " active" : ""}`, String(p));
+      const btn = el(
+        "button",
+        `page-btn${p === pageNum ? " active" : ""}`,
+        String(p),
+      );
       btn.addEventListener("click", () => goPage(p));
       nav.appendChild(btn);
     }
@@ -527,13 +689,23 @@
     syncClearBtn();
 
     const filtered = filterAndSortGalleries({ favoritesOnly, params });
-    const totalPages = store.perPage > 0 ? Math.max(1, Math.ceil(filtered.length / store.perPage)) : 1;
-    const reqPage = Math.max(1, Math.min(totalPages, parseInt(params.get("page") || "1", 10) || 1));
+    const totalPages =
+      store.perPage > 0
+        ? Math.max(1, Math.ceil(filtered.length / store.perPage))
+        : 1;
+    const reqPage = Math.max(
+      1,
+      Math.min(totalPages, parseInt(params.get("page") || "1", 10) || 1),
+    );
 
     const toolbar = el("div", "toolbar");
     const titleWrap = el("div", "toolbar-title");
-    titleWrap.appendChild(el("h1", "toolbar-heading", favoritesOnly ? "Favorites" : "Library"));
-    titleWrap.appendChild(el("span", "count-label", `(${filtered.length} galleries)`));
+    titleWrap.appendChild(
+      el("h1", "toolbar-heading", favoritesOnly ? "Favorites" : "Library"),
+    );
+    titleWrap.appendChild(
+      el("span", "count-label", `(${filtered.length} galleries)`),
+    );
 
     for (const [k, v] of params.entries()) {
       if (k === "page" || !v) continue;
@@ -614,15 +786,21 @@
 
     if (!filtered.length) {
       const empty = el("div", "empty-state");
-      empty.appendChild(el("h2", "", favoritesOnly ? "No bookmarked galleries yet" : "No galleries found"));
+      empty.appendChild(
+        el(
+          "h2",
+          "",
+          favoritesOnly ? "No bookmarked galleries yet" : "No galleries found",
+        ),
+      );
       empty.appendChild(
         el(
           "p",
           "",
           store.galleries.length
             ? "Try clearing your search or tag filters."
-            : "No galleries found in the configured folder. Check Settings to choose or rescan your folder."
-        )
+            : "No galleries found in the configured folder. Check Settings to choose or rescan your folder.",
+        ),
       );
       if (!store.galleries.length) {
         const goSettings = el("a", "btn btn-primary", "Open Settings");
@@ -650,7 +828,9 @@
     cleanupReader();
     updateActiveNav(field);
     const counts = computeFacetCounts(field);
-    const items = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const items = Array.from(counts.entries()).sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+    );
 
     appEl.innerHTML = "";
     const toolbar = el("div", "toolbar");
@@ -696,7 +876,9 @@
       const pill = el("a", "tag-pill");
       pill.href = buildHash("/", { [paramName]: item });
       pill.appendChild(el("span", "pill-name", item));
-      pill.appendChild(el("span", "pill-count", String(countsMap.get(item) || 1)));
+      pill.appendChild(
+        el("span", "pill-count", String(countsMap.get(item) || 1)),
+      );
       list.appendChild(pill);
     }
     row.appendChild(list);
@@ -730,7 +912,9 @@
 
     const box = el("div", "detail-box");
     const coverLink = el("a", "detail-cover");
-    coverLink.href = detail.has_images ? `#/read/${encodeURIComponent(key)}/1` : detail.pdf_url || "#/";
+    coverLink.href = detail.has_images
+      ? `#/read/${encodeURIComponent(key)}/1`
+      : detail.pdf_url || "#/";
     if (detail.cover_url) {
       const img = el("img");
       img.src = detail.cover_url;
@@ -745,7 +929,10 @@
 
     const infoCol = el("div");
     infoCol.appendChild(el("h1", "detail-title", detail.display_title));
-    if (detail.title?.japanese && detail.title.japanese !== detail.display_title) {
+    if (
+      detail.title?.japanese &&
+      detail.title.japanese !== detail.display_title
+    ) {
       infoCol.appendChild(el("h2", "detail-subtitle", detail.title.japanese));
     }
     if (detail.id) {
@@ -763,7 +950,12 @@
       ["Categories", "categories", "category"],
     ];
     for (const [label, field, param] of facetSpecs) {
-      const row = makeTagRow(label, detail[field], param, computeFacetCounts(field));
+      const row = makeTagRow(
+        label,
+        detail[field],
+        param,
+        computeFacetCounts(field),
+      );
       if (row) metaRows.appendChild(row);
     }
     if (detail.page_count > 0) {
@@ -777,11 +969,14 @@
     const actions = el("div", "detail-actions");
     const prog = store.state.progress?.[key];
     if (detail.has_images) {
-      const resumePage = prog && prog.page >= 1 && prog.page <= detail.pages.length ? prog.page : 1;
+      const resumePage =
+        prog && prog.page >= 1 && prog.page <= detail.pages.length
+          ? prog.page
+          : 1;
       const readBtn = el(
         "a",
         "btn btn-primary",
-        resumePage > 1 ? `Resume (Page ${resumePage})` : "Start Reading"
+        resumePage > 1 ? `Resume (Page ${resumePage})` : "Start Reading",
       );
       readBtn.href = `#/read/${encodeURIComponent(key)}/${resumePage}`;
       actions.appendChild(readBtn);
@@ -851,7 +1046,10 @@
     }
 
     const total = detail.pages.length;
-    let currentPage = Math.max(1, Math.min(total, parseInt(pageParam || "1", 10) || 1));
+    let currentPage = Math.max(
+      1,
+      Math.min(total, parseInt(pageParam || "1", 10) || 1),
+    );
     const prefs = Object.assign(
       {
         mode: "vertical",
@@ -861,13 +1059,16 @@
         jump_on_turn: "image",
         scroll_speed: 4,
       },
-      store.state.reader_prefs || {}
+      store.state.reader_prefs || {},
     );
     store.state.reader_prefs = prefs;
 
     const barRefs = [];
     const createControlsBar = (isBottom = false) => {
-      const bar = el("div", isBottom ? "reader-bar reader-bar-bottom" : "reader-bar");
+      const bar = el(
+        "div",
+        isBottom ? "reader-bar reader-bar-bottom" : "reader-bar",
+      );
       const leftGroup = el("div", "reader-group reader-group-left");
       const backLink = el("a", "reader-btn reader-icon-btn");
       backLink.href = `#/g/${encodeURIComponent(key)}`;
@@ -903,7 +1104,14 @@
       bar.appendChild(leftGroup);
       bar.appendChild(centerGroup);
       bar.appendChild(rightGroup);
-      barRefs.push({ firstBtn, prevBtn, pageIndicator, nextBtn, lastBtn, settingsBtn });
+      barRefs.push({
+        firstBtn,
+        prevBtn,
+        pageIndicator,
+        nextBtn,
+        lastBtn,
+        settingsBtn,
+      });
       return bar;
     };
 
@@ -1002,7 +1210,10 @@
           (entries) => {
             let best = null;
             for (const entry of entries) {
-              if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) {
+              if (
+                entry.isIntersecting &&
+                (!best || entry.intersectionRatio > best.intersectionRatio)
+              ) {
                 best = entry;
               }
             }
@@ -1015,13 +1226,16 @@
               }
             }
           },
-          { threshold: [0.35, 0.6] }
+          { threshold: [0.35, 0.6] },
         );
         pageWraps.forEach((w) => store.observer.observe(w));
 
         if (currentPage > 1 && pageWraps[currentPage - 1]) {
           requestAnimationFrame(() => {
-            pageWraps[currentPage - 1].scrollIntoView({ behavior: "auto", block: "start" });
+            pageWraps[currentPage - 1].scrollIntoView({
+              behavior: "auto",
+              block: "start",
+            });
           });
         }
       } else {
@@ -1059,11 +1273,16 @@
       currentPage = clamped;
       if (prefs.mode === "vertical") {
         const elWrap = stage.querySelector(`[data-page="${currentPage}"]`);
-        if (elWrap) elWrap.scrollIntoView({ behavior: "smooth", block: "start" });
+        if (elWrap)
+          elWrap.scrollIntoView({ behavior: "smooth", block: "start" });
         syncHeaderControls();
         saveProgressDebounced(key, currentPage);
       } else {
-        window.history.replaceState(null, "", `#/read/${encodeURIComponent(key)}/${currentPage}`);
+        window.history.replaceState(
+          null,
+          "",
+          `#/read/${encodeURIComponent(key)}/${currentPage}`,
+        );
         drawStage();
       }
     };
@@ -1155,7 +1374,7 @@
           prefs.mode = val;
           patchState({ reader_prefs: { mode: val } }).catch(() => {});
           drawStage();
-        }
+        },
       );
 
       addSelectRow(
@@ -1169,7 +1388,7 @@
         (val) => {
           prefs.page_turning = val;
           patchState({ reader_prefs: { page_turning: val } }).catch(() => {});
-        }
+        },
       );
 
       addSelectRow(
@@ -1184,7 +1403,7 @@
           stage.className = `reader-stage fit-${prefs.fit}`;
           applyZoomToStage();
           patchState({ reader_prefs: { fit: val } }).catch(() => {});
-        }
+        },
       );
 
       const zoomOpts = [];
@@ -1208,7 +1427,7 @@
         (val) => {
           prefs.jump_on_turn = val;
           patchState({ reader_prefs: { jump_on_turn: val } }).catch(() => {});
-        }
+        },
       );
 
       const speedRow = el("div", "reader-setting-row");
@@ -1220,13 +1439,19 @@
       speedRange.max = "10";
       speedRange.step = "1";
       speedRange.value = String(prefs.scroll_speed || 4);
-      const speedVal = el("span", "reader-setting-label", String(speedRange.value));
+      const speedVal = el(
+        "span",
+        "reader-setting-label",
+        String(speedRange.value),
+      );
       speedRange.addEventListener("input", () => {
         prefs.scroll_speed = parseInt(speedRange.value, 10) || 4;
         speedVal.textContent = String(prefs.scroll_speed);
       });
       speedRange.addEventListener("change", () => {
-        patchState({ reader_prefs: { scroll_speed: prefs.scroll_speed } }).catch(() => {});
+        patchState({
+          reader_prefs: { scroll_speed: prefs.scroll_speed },
+        }).catch(() => {});
       });
       rangeWrap.appendChild(speedRange);
       rangeWrap.appendChild(speedVal);
@@ -1234,7 +1459,9 @@
       modal.appendChild(speedRow);
 
       const shortcuts = el("div", "reader-shortcuts");
-      shortcuts.appendChild(el("div", "reader-shortcuts-title", "Keyboard Shortcuts"));
+      shortcuts.appendChild(
+        el("div", "reader-shortcuts-title", "Keyboard Shortcuts"),
+      );
       [
         ["W, ↑", "Scroll up"],
         ["A, ←", "Back one page"],
@@ -1262,8 +1489,12 @@
 
     for (const ref of barRefs) {
       ref.firstBtn.addEventListener("click", () => goToPage(1));
-      ref.prevBtn.addEventListener("click", (ev) => goToPage(currentPage - (ev.shiftKey ? 5 : 1)));
-      ref.nextBtn.addEventListener("click", (ev) => goToPage(currentPage + (ev.shiftKey ? 5 : 1)));
+      ref.prevBtn.addEventListener("click", (ev) =>
+        goToPage(currentPage - (ev.shiftKey ? 5 : 1)),
+      );
+      ref.nextBtn.addEventListener("click", (ev) =>
+        goToPage(currentPage + (ev.shiftKey ? 5 : 1)),
+      );
       ref.lastBtn.addEventListener("click", () => goToPage(total));
       ref.pageIndicator.addEventListener("click", openJumpDialog);
       ref.settingsBtn.addEventListener("click", openSettingsDialog);
@@ -1282,10 +1513,16 @@
         window.location.hash = `#/g/${encodeURIComponent(key)}`;
         return;
       }
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (
+        ["INPUT", "TEXTAREA", "SELECT"].includes(
+          document.activeElement?.tagName,
+        )
+      )
+        return;
 
       const k = ev.key.toLowerCase();
-      const scrollStep = (prefs.scroll_speed || 4) * 45 * (ev.shiftKey ? 2.5 : 1);
+      const scrollStep =
+        (prefs.scroll_speed || 4) * 45 * (ev.shiftKey ? 2.5 : 1);
       const pageStep = ev.shiftKey ? 5 : 1;
 
       if (ev.key === "ArrowRight" || k === "d") {
@@ -1339,7 +1576,11 @@
     const libCard = el("section", "settings-card");
     libCard.appendChild(el("h2", "", "Library Folder"));
     libCard.appendChild(
-      el("p", "settings-help", "Choose the folder containing downloaded galleries, or rescan to pick up new downloads.")
+      el(
+        "p",
+        "settings-help",
+        "Choose the folder containing downloaded galleries, or rescan to pick up new downloads.",
+      ),
     );
 
     const folderRow = el("div", "settings-row");
@@ -1348,8 +1589,6 @@
     pathInput.value = store.outputDir || "";
     pathInput.placeholder = "Path to downloads folder";
 
-    const browseBtn = el("button", "btn btn-secondary", "Browse…");
-    browseBtn.type = "button";
     const applyBtn = el("button", "btn btn-primary", "Apply Folder");
     applyBtn.type = "button";
     const rescanBtn = el("button", "btn btn-secondary", "Rescan Library");
@@ -1358,12 +1597,11 @@
     const statusLine = el(
       "div",
       "settings-status",
-      `Active folder: ${store.outputDir || "(none)"} — ${store.galleries.length} galleries indexed`
+      `Active folder: ${store.outputDir || "(none)"} — ${store.galleries.length} galleries indexed`,
     );
 
     const applyLibraryDir = async (dirPath) => {
       applyBtn.disabled = true;
-      browseBtn.disabled = true;
       rescanBtn.disabled = true;
       statusLine.classList.remove("error");
       try {
@@ -1387,33 +1625,11 @@
         statusLine.classList.add("error");
       } finally {
         applyBtn.disabled = false;
-        browseBtn.disabled = false;
         rescanBtn.disabled = false;
       }
     };
 
-    browseBtn.addEventListener("click", async () => {
-      browseBtn.disabled = true;
-      try {
-        const data = await apiJson("/api/browse-folder", { method: "POST" });
-        if (data.path) {
-          pathInput.value = data.path;
-          await applyLibraryDir(data.path);
-        }
-      } catch (err) {
-        showToast(`Folder picker unavailable: ${err.message}`);
-      } finally {
-        browseBtn.disabled = false;
-      }
-    });
-
     applyBtn.addEventListener("click", () => applyLibraryDir(pathInput.value));
-    pathInput.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        applyLibraryDir(pathInput.value);
-      }
-    });
 
     rescanBtn.addEventListener("click", async () => {
       rescanBtn.disabled = true;
@@ -1433,7 +1649,6 @@
     });
 
     folderRow.appendChild(pathInput);
-    folderRow.appendChild(browseBtn);
     folderRow.appendChild(applyBtn);
     folderRow.appendChild(rescanBtn);
     libCard.appendChild(folderRow);
@@ -1443,9 +1658,14 @@
     // 2. Reader Preferences card
     const readerCard = el("section", "settings-card");
     readerCard.appendChild(el("h2", "", "Reader Defaults"));
-    readerCard.appendChild(el("p", "settings-help", "Saved locally in .nh_dl_web.json."));
+    readerCard.appendChild(
+      el("p", "settings-help", "Saved locally in .nh_dl_web.json."),
+    );
 
-    const prefs = store.state.reader_prefs || { mode: "vertical", fit: "width" };
+    const prefs = store.state.reader_prefs || {
+      mode: "vertical",
+      fit: "width",
+    };
 
     const modeField = el("div", "settings-field");
     modeField.appendChild(el("label", "settings-label", "Reading Mode"));
@@ -1522,8 +1742,8 @@
       el(
         "p",
         "settings-help",
-        `${bCount} bookmarked galleries · ${pCount} reading progress entries · ${hCount} saved/recent searches`
-      )
+        `${bCount} bookmarked galleries · ${pCount} reading progress entries · ${hCount} saved/recent searches`,
+      ),
     );
     grid.appendChild(dataCard);
 
@@ -1607,12 +1827,18 @@
 
   function isQueryStarred(qText) {
     const q = qText.trim();
-    return (store.state.search_history || []).some((h) => h.query === q && h.starred);
+    return (store.state.search_history || []).some(
+      (h) => h.query === q && h.starred,
+    );
   }
 
   function makeStarBtn(query) {
     const starred = isQueryStarred(query);
-    const btn = el("button", `sd-icon-btn${starred ? " starred" : ""}`, starred ? "★" : "☆");
+    const btn = el(
+      "button",
+      `sd-icon-btn${starred ? " starred" : ""}`,
+      starred ? "★" : "☆",
+    );
     btn.type = "button";
     btn.title = starred ? "Unstar search" : "Save search";
     btn.addEventListener("click", async (ev) => {
@@ -1636,7 +1862,10 @@
       const rank = q && low.startsWith(q) ? 0 : 1;
       matches.push({ prefix, spec, name, count, rank });
     }
-    matches.sort((a, b) => a.rank - b.rank || b.count - a.count || a.name.localeCompare(b.name));
+    matches.sort(
+      (a, b) =>
+        a.rank - b.rank || b.count - a.count || a.name.localeCompare(b.name),
+    );
     return matches.slice(0, limit);
   }
 
@@ -1659,7 +1888,10 @@
         matches.push({ prefix, spec, name, count, rank });
       }
     }
-    matches.sort((a, b) => a.rank - b.rank || b.count - a.count || a.name.localeCompare(b.name));
+    matches.sort(
+      (a, b) =>
+        a.rank - b.rank || b.count - a.count || a.name.localeCompare(b.name),
+    );
     return matches.slice(0, limit);
   }
 
@@ -1790,7 +2022,9 @@
       const tLeft = el("div", "sd-left");
       if (parsed.negated) {
         tLeft.appendChild(el("span", "sd-action-include", "+ Include"));
-        tLeft.appendChild(el("span", "sd-mono sd-action-include", active.raw.slice(1)));
+        tLeft.appendChild(
+          el("span", "sd-mono sd-action-include", active.raw.slice(1)),
+        );
       } else {
         tLeft.appendChild(el("span", "sd-action-exclude", "− Exclude"));
         tLeft.appendChild(el("span", "sd-mono sd-action-exclude", active.raw));
@@ -1835,7 +2069,11 @@
           replaceSpan(val, active.start, active.end, replacement, 0);
         });
       });
-    } else if (!parsed.prefix && parsed.value && !parsed.value.startsWith("#")) {
+    } else if (
+      !parsed.prefix &&
+      parsed.value &&
+      !parsed.value.startsWith("#")
+    ) {
       const suggestions = getCrossFacetSuggestions(parsed.value, 8);
       suggestions.forEach((item) => {
         renderFacetRow(item, (picked) => {
@@ -1855,7 +2093,9 @@
     store.dropdownItems.forEach((it, idx) => {
       it.el.classList.toggle("selected", idx === store.dropdownIndex);
     });
-    store.dropdownItems[store.dropdownIndex].el.scrollIntoView({ block: "nearest" });
+    store.dropdownItems[store.dropdownIndex].el.scrollIntoView({
+      block: "nearest",
+    });
   }
 
   searchInput.addEventListener("focus", () => {
@@ -1875,7 +2115,10 @@
   });
 
   searchInput.addEventListener("keyup", (ev) => {
-    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key) && store.dropdownOpen) {
+    if (
+      ["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key) &&
+      store.dropdownOpen
+    ) {
       renderSearchDropdown();
     }
   });
@@ -1922,7 +2165,8 @@
 
   randomBtn.addEventListener("click", () => {
     if (!store.galleries.length) return;
-    const pick = store.galleries[Math.floor(Math.random() * store.galleries.length)];
+    const pick =
+      store.galleries[Math.floor(Math.random() * store.galleries.length)];
     window.location.hash = `#/g/${encodeURIComponent(pick.key)}`;
   });
 
@@ -1943,7 +2187,9 @@
     const gate = el("div", "pin-gate");
     const card = el("form", "pin-card");
     card.appendChild(el("h1", "pin-title", "Protected Library"));
-    card.appendChild(el("p", "pin-subtitle", "Enter the PIN to unlock this web reader."));
+    card.appendChild(
+      el("p", "pin-subtitle", "Enter the PIN to unlock this web reader."),
+    );
 
     const input = el("input", "reader-jump-input");
     input.type = "password";
