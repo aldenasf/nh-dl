@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { type HttpResponseResult, httpsGetBuffer } from './dns.js';
-import type { NormalizedGallery, NormalizedImage } from './types.js';
+import type { NormalizedGallery, NormalizedImage, SearchSort } from './types.js';
 
 const BASE_URL = 'https://nhentai.net/api/v2';
 
@@ -245,6 +245,76 @@ export class NHentaiClient {
 
       if (!res.hasNext) break;
       if (maxPages && page >= maxPages) break;
+
+      page += 1;
+      if (delayMs > 0) {
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
+  }
+
+  async searchGalleriesPage(
+    query: string,
+    options: { sort?: SearchSort; page?: number } = {},
+  ): Promise<FavoritesPage> {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      throw new Error('Search query cannot be empty.');
+    }
+    const params = new URLSearchParams({ query: trimmed });
+    if (options.sort && options.sort !== 'date') {
+      params.set('sort', options.sort);
+    }
+    if (options.page && options.page > 1) {
+      params.set('page', String(options.page));
+    }
+
+    const page = options.page ?? 1;
+    const raw = await this.requestJson<Record<string, unknown>>(`/search?${params.toString()}`);
+    const list = (raw.result ?? raw.data ?? raw.items ?? []) as Array<Record<string, unknown>>;
+    const ids = Array.isArray(list)
+      ? list.map((item) => Number(item.id)).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+
+    const lastPage =
+      typeof raw.last_page === 'number'
+        ? raw.last_page
+        : typeof raw.num_pages === 'number'
+          ? raw.num_pages
+          : undefined;
+    const hasNext =
+      typeof raw.has_more === 'boolean'
+        ? raw.has_more
+        : lastPage !== undefined
+          ? page < lastPage
+          : false;
+
+    return { ids, hasNext: ids.length > 0 && hasNext };
+  }
+
+  async *fetchSearchIds(
+    query: string,
+    options: { sort?: SearchSort; limit?: number; delayMs?: number } = {},
+  ): AsyncGenerator<number[]> {
+    const { sort, limit, delayMs = 1000 } = options;
+    let page = 1;
+    let collected = 0;
+
+    while (true) {
+      const res = await this.searchGalleriesPage(query, { sort, page });
+      if (res.ids.length === 0) break;
+
+      const slice =
+        limit !== undefined && limit > 0
+          ? res.ids.slice(0, Math.max(0, limit - collected))
+          : res.ids;
+      if (slice.length > 0) {
+        yield slice;
+        collected += slice.length;
+      }
+
+      if (limit !== undefined && limit > 0 && collected >= limit) break;
+      if (!res.hasNext) break;
 
       page += 1;
       if (delayMs > 0) {

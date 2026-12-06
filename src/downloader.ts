@@ -3,10 +3,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import chalk from 'chalk';
 import { type NHentaiClient, NotFoundError } from './api.js';
+import { buildCbzFromImages } from './cbz.js';
 import { httpsDownloadToFile } from './dns.js';
 import { buildPdfFromImages } from './pdf.js';
 import {
   createGalleryDir,
+  getCbzPath,
   getFolderName,
   getPageImages,
   getPdfPath,
@@ -124,8 +126,8 @@ export function getPageExtension(page: NormalizedImage | null | undefined): stri
 export type DownloadFileFn = (
   url: string,
   destPath: string,
-  options?: { headers?: Record<string, string>; timeoutMs?: number },
-) => Promise<{ status: 'ok' | 'not_found' | 'retry'; bytes: number }>;
+  options?: { headers?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal },
+) => Promise<{ status: 'ok' | 'not_found' | 'retry' | 'aborted'; bytes: number }>;
 
 export async function downloadFile(params: {
   url: string;
@@ -135,6 +137,7 @@ export async function downloadFile(params: {
   tryAltExts?: boolean;
   downloader?: DownloadFileFn;
   backoffBaseMs?: number;
+  signal?: AbortSignal;
 }): Promise<{ ok: boolean; bytes: number }> {
   const {
     url,
@@ -144,7 +147,12 @@ export async function downloadFile(params: {
     tryAltExts = false,
     downloader = httpsDownloadToFile,
     backoffBaseMs = 500,
+    signal,
   } = params;
+
+  if (signal?.aborted) {
+    return { ok: false, bytes: 0 };
+  }
 
   try {
     const stat = fsSync.statSync(destPath);
@@ -160,8 +168,14 @@ export async function downloadFile(params: {
 
   return limiter.run(async () => {
     for (let idx = 0; idx < candidateUrls.length; idx += 1) {
+      if (signal?.aborted) {
+        return { ok: false, bytes: 0 };
+      }
       const targetUrl = candidateUrls[idx];
-      const res = await downloader(targetUrl, destPath, { headers, timeoutMs: 30000 });
+      const res = await downloader(targetUrl, destPath, { headers, timeoutMs: 20000, signal });
+      if (res.status === 'aborted' || signal?.aborted) {
+        return { ok: false, bytes: 0 };
+      }
       if (res.status === 'ok') {
         return { ok: true, bytes: res.bytes };
       }
@@ -174,11 +188,15 @@ export async function downloadFile(params: {
           const destBase = destPath.slice(0, destPath.length - origExt.length);
 
           for (const altExt of ALT_IMAGE_EXTS) {
-            if (altExt === origExt) continue;
+            if (altExt === origExt || signal?.aborted) continue;
             const altRes = await downloader(`${baseUrl}${altExt}`, `${destBase}${altExt}`, {
               headers,
-              timeoutMs: 30000,
+              timeoutMs: 20000,
+              signal,
             });
+            if (altRes.status === 'aborted') {
+              return { ok: false, bytes: 0 };
+            }
             if (altRes.status === 'ok') {
               return { ok: true, bytes: altRes.bytes };
             }
@@ -213,6 +231,7 @@ async function downloadGalleryPages(params: {
   title: string;
   progress?: ResizeAwareProgress;
   downloader?: DownloadFileFn;
+  signal?: AbortSignal;
 }): Promise<{ ok: boolean; successPages: number }> {
   const {
     gallery,
@@ -225,6 +244,7 @@ async function downloadGalleryPages(params: {
     title,
     progress,
     downloader,
+    signal,
   } = params;
 
   const totalPages = gallery.pages.length;
@@ -243,6 +263,7 @@ async function downloadGalleryPages(params: {
       limiter,
       mirrors: THUMB_MIRRORS,
       downloader,
+      signal,
     });
   }
 
@@ -273,6 +294,7 @@ async function downloadGalleryPages(params: {
       mirrors: IMAGE_MIRRORS,
       tryAltExts: true,
       downloader,
+      signal,
     });
 
     doneCount += 1;
@@ -310,12 +332,13 @@ export interface DownloadGalleryOptions {
   namingScheme?: FolderNamingScheme;
   concurrency?: number;
   saveInfo?: boolean;
-  outputFormat?: OutputFormat;
+  outputFormats?: OutputFormat[];
   flat?: boolean;
   pdfEngine?: PdfEngineChoice;
   client: NHentaiClient;
   progress?: ResizeAwareProgress;
   downloader?: DownloadFileFn;
+  signal?: AbortSignal;
 }
 
 export async function downloadGallery(
@@ -327,13 +350,22 @@ export async function downloadGallery(
     namingScheme = 'both',
     concurrency = 5,
     saveInfo = true,
-    outputFormat = 'image',
+    outputFormats = ['image'],
     flat = false,
     pdfEngine = 'auto',
     client,
     progress,
     downloader,
+    signal,
   } = options;
+
+  const wantsImage = outputFormats.includes('image');
+  const wantsPdf = outputFormats.includes('pdf');
+  const wantsCbz = outputFormats.includes('cbz');
+
+  if (signal?.aborted) {
+    return { ok: false, message: 'Aborted by user' };
+  }
 
   let gallery: NormalizedGallery;
   try {
@@ -353,11 +385,15 @@ export async function downloadGallery(
   const totalPages = meta.pages;
   const mediaId = meta.media_id;
 
-  if (flat && outputFormat === 'pdf') {
+  if (flat && !wantsImage && (wantsPdf || wantsCbz)) {
     await fs.mkdir(outputDir, { recursive: true });
     const pdfPath = path.join(outputDir, `${folderName}.pdf`);
-    if (isNonEmptyFile(pdfPath)) {
-      return { ok: true, message: `Already completed: ${path.basename(pdfPath)}` };
+    const cbzPath = path.join(outputDir, `${folderName}.cbz`);
+    const needPdf = wantsPdf && !isNonEmptyFile(pdfPath);
+    const needCbz = wantsCbz && !isNonEmptyFile(cbzPath);
+
+    if (!needPdf && !needCbz) {
+      return { ok: true, message: `Already completed: ${folderName}` };
     }
 
     const tmpDir = await fs.mkdtemp(path.join(outputDir, `.tmp_${galleryId}_`));
@@ -372,14 +408,31 @@ export async function downloadGallery(
         title,
         progress,
         downloader,
+        signal,
       });
+      if (signal?.aborted) {
+        return { ok: false, message: 'Aborted by user' };
+      }
       if (!ok) {
         return { ok: false, message: `Incomplete: ${successPages}/${totalPages} pages downloaded` };
       }
-      await buildPdfFromImages(await getPageImages(tmpDir), pdfPath, { engine: pdfEngine });
-      return { ok: true, message: `Saved PDF (${totalPages}p) -> ${path.basename(pdfPath)}` };
+
+      const pageImages = await getPageImages(tmpDir);
+      const savedLabels: string[] = [];
+      if (needPdf) {
+        await buildPdfFromImages(pageImages, pdfPath, { engine: pdfEngine });
+        savedLabels.push('PDF');
+      }
+      if (needCbz) {
+        await buildCbzFromImages(pageImages, cbzPath, saveInfo ? meta : undefined);
+        savedLabels.push('CBZ');
+      }
+      return {
+        ok: true,
+        message: `Saved ${savedLabels.join(' + ')} (${totalPages}p) -> ${folderName}`,
+      };
     } catch (err) {
-      return { ok: false, message: `PDF export failed: ${(err as Error).message}` };
+      return { ok: false, message: `Export failed: ${(err as Error).message}` };
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
@@ -389,14 +442,14 @@ export async function downloadGallery(
   const pdfPath = flat
     ? path.join(outputDir, `${folderName}.pdf`)
     : getPdfPath(galleryDir, folderName);
+  const cbzPath = flat
+    ? path.join(outputDir, `${folderName}.cbz`)
+    : getCbzPath(galleryDir, folderName);
   const hasPdf = isNonEmptyFile(pdfPath);
+  const hasCbz = isNonEmptyFile(cbzPath);
   const hasImages = (await getPageImages(galleryDir)).length >= totalPages;
 
-  if (
-    (outputFormat === 'image' && hasImages) ||
-    (outputFormat === 'pdf' && hasPdf) ||
-    (outputFormat === 'both' && hasImages && hasPdf)
-  ) {
+  if ((!wantsImage || hasImages) && (!wantsPdf || hasPdf) && (!wantsCbz || hasCbz)) {
     return { ok: true, message: `Already completed: ${folderName}` };
   }
 
@@ -413,7 +466,11 @@ export async function downloadGallery(
       title,
       progress,
       downloader,
+      signal,
     });
+    if (signal?.aborted) {
+      return { ok: false, message: 'Aborted by user' };
+    }
     if (!ok) {
       return { ok: false, message: `Incomplete: ${successPages}/${totalPages} pages downloaded` };
     }
@@ -423,24 +480,31 @@ export async function downloadGallery(
     await saveInfoJson(galleryDir, meta);
   }
 
-  if (outputFormat === 'pdf' || outputFormat === 'both') {
-    if (!hasPdf) {
-      try {
-        await buildPdfFromImages(await getPageImages(galleryDir), pdfPath, { engine: pdfEngine });
-      } catch (err) {
-        return { ok: false, message: `PDF export failed: ${(err as Error).message}` };
-      }
-    }
+  const pageImages = wantsPdf || wantsCbz ? await getPageImages(galleryDir) : [];
 
-    if (outputFormat === 'pdf') {
-      await removePageImages(galleryDir);
-      return {
-        ok: true,
-        message: `Saved PDF (${totalPages}p) -> ${folderName}/${path.basename(pdfPath)}`,
-      };
+  if (wantsPdf && !hasPdf) {
+    try {
+      await buildPdfFromImages(pageImages, pdfPath, { engine: pdfEngine });
+    } catch (err) {
+      return { ok: false, message: `PDF export failed: ${(err as Error).message}` };
     }
-    return { ok: true, message: `Saved ${totalPages} pages + PDF -> ${folderName}` };
   }
 
-  return { ok: true, message: `Downloaded ${totalPages} pages -> ${folderName}` };
+  if (wantsCbz && !hasCbz) {
+    try {
+      await buildCbzFromImages(pageImages, cbzPath, saveInfo ? meta : undefined);
+    } catch (err) {
+      return { ok: false, message: `CBZ export failed: ${(err as Error).message}` };
+    }
+  }
+
+  if (!wantsImage) {
+    await removePageImages(galleryDir);
+  }
+
+  const parts: string[] = [];
+  if (wantsImage) parts.push(`${totalPages} pages`);
+  if (wantsPdf) parts.push('PDF');
+  if (wantsCbz) parts.push('CBZ');
+  return { ok: true, message: `Saved ${parts.join(' + ')} -> ${folderName}` };
 }

@@ -1,6 +1,7 @@
 export type FolderNamingScheme = 'both' | 'title' | 'code';
-export type OutputFormat = 'image' | 'pdf' | 'both';
+export type OutputFormat = 'image' | 'pdf' | 'cbz';
 export type PdfEngineChoice = 'auto' | 'wasm' | 'native';
+export type SearchSort = 'popular' | 'popular-today' | 'popular-week' | 'date';
 
 export interface GalleryTitle {
   english: string;
@@ -46,26 +47,37 @@ export interface CliState {
   input: string;
   output: string;
   folderName: FolderNamingScheme;
-  format: OutputFormat;
+  formats: OutputFormat[];
   flat: boolean;
   concurrency: number;
 }
 
 export type RunMode =
   | 'download_file'
+  | 'download_search'
   | 'download_favorites'
   | 'export_favorites'
   | 'serve'
-  | 'setup_fast_pdf';
+  | 'setup';
+
+export interface UserConfig {
+  apiKey?: string;
+  token?: string;
+}
 
 export interface CliConfig {
   mode: RunMode;
   interactive?: boolean;
   input?: string;
+  inputSources?: string[];
+  searchQuery?: string;
+  searchSort?: SearchSort;
+  searchLimit?: number;
+  setupFastPdf?: boolean;
   output: string;
   outputExplicit?: boolean;
   folderName: FolderNamingScheme;
-  format: OutputFormat;
+  formats: OutputFormat[];
   flat: boolean;
   concurrency: number;
   saveInfo: boolean;
@@ -76,6 +88,7 @@ export interface CliConfig {
   port?: number;
   host?: string;
   expose?: boolean;
+  pin?: string;
   serve?: boolean;
   pdfEngine?: PdfEngineChoice;
 }

@@ -1,6 +1,7 @@
 import dns from 'node:dns';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import type http from 'node:http';
 import https from 'node:https';
 import type net from 'node:net';
 
@@ -122,6 +123,7 @@ export interface RequestOptions {
   timeoutMs?: number;
   lookup?: net.LookupFunction;
   maxRedirects?: number;
+  signal?: AbortSignal;
 }
 
 const defaultLookup = createDohLookup();
@@ -177,13 +179,25 @@ export async function httpsDownloadToFile(
   url: string,
   destPath: string,
   options: RequestOptions = {},
-): Promise<{ status: 'ok' | 'not_found' | 'retry'; bytes: number }> {
-  const { headers = {}, timeoutMs = 20000, lookup = defaultLookup, maxRedirects = 3 } = options;
+): Promise<{ status: 'ok' | 'not_found' | 'retry' | 'aborted'; bytes: number }> {
+  const {
+    headers = {},
+    timeoutMs = 20000,
+    lookup = defaultLookup,
+    maxRedirects = 3,
+    signal,
+  } = options;
   const tmpPath = `${destPath}.tmp`;
+
+  if (signal?.aborted) {
+    return { status: 'aborted', bytes: 0 };
+  }
 
   return new Promise((resolve) => {
     let settled = false;
     let overallTimer: ReturnType<typeof setTimeout> | null = null;
+    let activeOut: fsSync.WriteStream | null = null;
+    let req: http.ClientRequest | null = null;
 
     const cleanupTmp = () => {
       if (fsSync.existsSync(tmpPath)) {
@@ -191,17 +205,30 @@ export async function httpsDownloadToFile(
       }
     };
 
-    const finish = (result: { status: 'ok' | 'not_found' | 'retry'; bytes: number }) => {
+    const finish = (result: {
+      status: 'ok' | 'not_found' | 'retry' | 'aborted';
+      bytes: number;
+    }) => {
       if (settled) return;
       settled = true;
       if (overallTimer) {
         clearTimeout(overallTimer);
         overallTimer = null;
       }
+      signal?.removeEventListener('abort', onAbort);
       resolve(result);
     };
 
-    const req = https.get(
+    const onAbort = () => {
+      req?.destroy();
+      activeOut?.destroy();
+      cleanupTmp();
+      finish({ status: 'aborted', bytes: 0 });
+    };
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    req = https.get(
       url,
       {
         headers,
@@ -235,6 +262,7 @@ export async function httpsDownloadToFile(
 
         let bytes = 0;
         const out = fsSync.createWriteStream(tmpPath);
+        activeOut = out;
         res.on('data', (chunk: Buffer) => {
           bytes += chunk.length;
         });
@@ -268,7 +296,7 @@ export async function httpsDownloadToFile(
     );
 
     overallTimer = setTimeout(() => {
-      req.destroy();
+      req?.destroy();
       cleanupTmp();
       finish({ status: 'retry', bytes: 0 });
     }, timeoutMs);

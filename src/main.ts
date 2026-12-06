@@ -2,10 +2,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import chalk from 'chalk';
 import { exportFavoritesToFile, NHentaiClient } from './api.js';
-import { getArgs, parseCodes } from './cli.js';
+import { getArgs, parseCodesSources } from './cli.js';
 import { downloadGallery } from './downloader.js';
+import { promptSetupInteractive } from './interactive.js';
 import { DEFAULT_WASM_PDF_WARNING, isFastPdfAvailable, setupFastPdf } from './pdf.js';
-import { saveState } from './state.js';
+import { getUserConfigPath, saveState, saveUserConfig } from './state.js';
 import { scanCompletedIds } from './storage.js';
 import type { CliConfig } from './types.js';
 import {
@@ -24,7 +25,7 @@ import { type RunningWebServer, serveWebUi, startWebServer } from './web/server.
 
 async function warnIfWasmPdf(config: CliConfig): Promise<void> {
   if (config.interactive) return;
-  if (config.format !== 'pdf' && config.format !== 'both') return;
+  if (!config.formats.includes('pdf')) return;
   if (config.pdfEngine === 'native') return;
   if (config.pdfEngine === 'wasm' || !(await isFastPdfAvailable())) {
     printWarning(DEFAULT_WASM_PDF_WARNING);
@@ -45,15 +46,16 @@ export async function downloadCodesList(
       port: config.port,
       host: config.host,
       expose: config.expose,
+      pin: config.pin,
       useSavedLibraryDir: false,
     });
   }
 
   const total = codes.length;
   const outputDir = config.output;
-  const outputFormat = config.format;
+  const outputFormats = config.formats;
   const flat = config.flat;
-  const completedIds = precomputedCompleted ?? scanCompletedIds(outputDir, outputFormat, flat);
+  const completedIds = precomputedCompleted ?? scanCompletedIds(outputDir, outputFormats, flat);
 
   printInfo(`Queued ${chalk.bold(String(total))} codes for download.`);
   printInfo(`Output folder: ${chalk.dim(path.resolve(outputDir))}`);
@@ -61,17 +63,32 @@ export async function downloadCodesList(
 
   const logBuffer = new BatchLogBuffer(total, outputDir);
   const progress = new ResizeAwareProgress(logBuffer);
-  const apiClient = new NHentaiClient();
+  const apiClient = new NHentaiClient({ token: config.token, apiKey: config.apiKey });
 
   let succeeded = 0;
   let skipped = 0;
   const failed: number[] = [];
+  const abortController = new AbortController();
+  let interrupted = false;
+
+  const onSigInt = () => {
+    if (interrupted) {
+      process.exit(130);
+    }
+    interrupted = true;
+    abortController.abort();
+  };
+  process.on('SIGINT', onSigInt);
 
   progress.start();
   progress.setBatchProgress(0, total);
 
   try {
     for (let i = 0; i < total; i += 1) {
+      if (abortController.signal.aborted) {
+        failed.push(codes[i]);
+        continue;
+      }
       const index = i + 1;
       const code = codes[i];
 
@@ -96,11 +113,12 @@ export async function downloadCodesList(
         namingScheme: config.folderName,
         concurrency: config.concurrency,
         saveInfo: config.saveInfo,
-        outputFormat,
+        outputFormats,
         flat,
         pdfEngine: config.pdfEngine,
         client: apiClient,
         progress,
+        signal: abortController.signal,
       });
 
       if (ok) {
@@ -117,6 +135,7 @@ export async function downloadCodesList(
       progress.setBatchProgress(index, total);
     }
   } finally {
+    process.removeListener('SIGINT', onSigInt);
     progress.stop();
   }
 
@@ -124,6 +143,10 @@ export async function downloadCodesList(
   if (failed.length > 0) {
     failedFile = 'failed_codes.txt';
     await fs.writeFile(failedFile, `${failed.join('\n')}\n`, 'utf8');
+  }
+
+  if (interrupted) {
+    printWarning('Download interrupted. Cleaned up in-flight temporary files.');
   }
 
   printBatchSummary({
@@ -135,7 +158,7 @@ export async function downloadCodesList(
     failedFile,
   });
 
-  if (runningWeb) {
+  if (runningWeb && !interrupted) {
     printInfo('Batch finished. Web reader is still running (Press Ctrl+C to stop).');
     await new Promise<void>((resolve) => {
       const shutdown = () => {
@@ -144,6 +167,8 @@ export async function downloadCodesList(
       process.once('SIGINT', shutdown);
       process.once('SIGTERM', shutdown);
     });
+  } else if (runningWeb) {
+    await runningWeb.close();
   }
 }
 
@@ -196,7 +221,7 @@ async function handleExportFavorites(config: CliConfig): Promise<void> {
 
 async function handleDownloadFavorites(config: CliConfig): Promise<void> {
   const { client } = await createAuthenticatedUser(config);
-  const completedIds = scanCompletedIds(config.output, config.format, config.flat);
+  const completedIds = scanCompletedIds(config.output, config.formats, config.flat);
   const fullSync = Boolean(config.fullSync);
   const allIds: number[] = [];
 
@@ -230,15 +255,64 @@ async function handleDownloadFavorites(config: CliConfig): Promise<void> {
   await downloadCodesList(allIds, config, completedIds);
 }
 
+async function handleDownloadSearch(config: CliConfig): Promise<void> {
+  const query = (config.searchQuery ?? '').trim();
+  if (!query) {
+    printWarning('Search query cannot be empty.');
+    return;
+  }
+
+  const client = new NHentaiClient({ token: config.token, apiKey: config.apiKey });
+  const allIds: number[] = [];
+  const spinner = new SpinnerStatus(`Searching "${query}"...`);
+
+  try {
+    let pageNum = 0;
+    for await (const batch of client.fetchSearchIds(query, {
+      sort: config.searchSort,
+      limit: config.searchLimit,
+    })) {
+      pageNum += 1;
+      allIds.push(...batch);
+      spinner.update(`Searching "${query}"... Page ${pageNum} (${allIds.length} found)`);
+    }
+    spinner.stop();
+  } catch (err) {
+    spinner.stop();
+    throw err;
+  }
+
+  if (allIds.length === 0) {
+    printWarning(`No galleries found for "${query}".`);
+    return;
+  }
+
+  printInfo(`Found ${chalk.bold(String(allIds.length))} galleries for ${chalk.cyan(query)}.`);
+  await downloadCodesList(allIds, config);
+}
+
 export async function runApp(config: CliConfig): Promise<void> {
   if (!config.interactive) {
     printBanner();
   }
 
-  if (config.mode === 'setup_fast_pdf') {
-    printInfo('Installing sharp for fast native PDF conversion...');
-    const dir = await setupFastPdf();
-    printSuccess(`Fast native PDF engine installed at ${chalk.dim(dir)}`);
+  if (config.mode === 'setup') {
+    if (config.interactive) {
+      await promptSetupInteractive();
+      return;
+    }
+    if (config.apiKey || config.token) {
+      await saveUserConfig({
+        ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+        ...(config.token ? { token: config.token } : {}),
+      });
+      printSuccess(`Saved default credentials to ${chalk.dim(getUserConfigPath())}`);
+    }
+    if (config.setupFastPdf) {
+      printInfo('Installing sharp for fast native PDF conversion...');
+      const dir = await setupFastPdf();
+      printSuccess(`Fast native PDF engine installed at ${chalk.dim(dir)}`);
+    }
     return;
   }
 
@@ -253,6 +327,7 @@ export async function runApp(config: CliConfig): Promise<void> {
       port: config.port,
       host: config.host,
       expose: config.expose,
+      pin: config.pin,
       useSavedLibraryDir: !config.outputExplicit,
     });
     return;
@@ -262,7 +337,7 @@ export async function runApp(config: CliConfig): Promise<void> {
     await saveState({
       output: config.output,
       folderName: config.folderName,
-      format: config.format,
+      formats: config.formats,
       flat: config.flat,
       concurrency: config.concurrency,
     });
@@ -270,7 +345,20 @@ export async function runApp(config: CliConfig): Promise<void> {
     return;
   }
 
-  const codes = await parseCodes(config.input ?? '');
+  if (config.mode === 'download_search') {
+    await saveState({
+      output: config.output,
+      folderName: config.folderName,
+      formats: config.formats,
+      flat: config.flat,
+      concurrency: config.concurrency,
+    });
+    await handleDownloadSearch(config);
+    return;
+  }
+
+  const sources = config.inputSources ?? (config.input ? [config.input] : []);
+  const codes = await parseCodesSources(sources);
   if (codes.length === 0) {
     printInfo('No codes found in input.');
     return;
@@ -280,7 +368,7 @@ export async function runApp(config: CliConfig): Promise<void> {
     input: config.input,
     output: config.output,
     folderName: config.folderName,
-    format: config.format,
+    formats: config.formats,
     flat: config.flat,
     concurrency: config.concurrency,
   });

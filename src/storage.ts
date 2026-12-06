@@ -95,6 +95,11 @@ export function getPdfPath(galleryDir: string, folderName?: string): string {
   return path.join(galleryDir, `${name}.pdf`);
 }
 
+export function getCbzPath(galleryDir: string, folderName?: string): string {
+  const name = folderName || path.basename(galleryDir);
+  return path.join(galleryDir, `${name}.cbz`);
+}
+
 export async function removePageImages(galleryDir: string): Promise<void> {
   const pages = await getPageImages(galleryDir);
   await Promise.all(pages.map((p) => fs.rm(p, { force: true })));
@@ -120,11 +125,11 @@ function isNonEmptyFileSync(filePath: string): boolean {
 
 export function scanCompletedIds(
   outputDir: string,
-  outputFormat: OutputFormat = 'image',
+  outputFormats: OutputFormat[] = ['image'],
   flat = false,
 ): Set<number> {
   const completed = new Set<number>();
-  if (!fsSync.existsSync(outputDir)) {
+  if (!fsSync.existsSync(outputDir) || outputFormats.length === 0) {
     return completed;
   }
 
@@ -135,16 +140,32 @@ export function scanCompletedIds(
     return completed;
   }
 
-  if (flat && outputFormat === 'pdf') {
+  const wantsImage = outputFormats.includes('image');
+  const wantsPdf = outputFormats.includes('pdf');
+  const wantsCbz = outputFormats.includes('cbz');
+
+  if (flat && !wantsImage) {
+    const foundById = new Map<number, { pdf: boolean; cbz: boolean }>();
     for (const entry of dirEntries) {
-      if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== '.pdf') continue;
+      if (!entry.isFile()) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (ext !== '.pdf' && ext !== '.cbz') continue;
       const fullPath = path.join(outputDir, entry.name);
-      if (isNonEmptyFileSync(fullPath)) {
-        const stem = path.basename(entry.name, path.extname(entry.name));
-        const gid = extractIdFromName(stem);
-        if (gid !== null) {
-          completed.add(gid);
-        }
+      if (!isNonEmptyFileSync(fullPath)) continue;
+
+      const stem = path.basename(entry.name, path.extname(entry.name));
+      const gid = extractIdFromName(stem);
+      if (gid === null) continue;
+
+      const rec = foundById.get(gid) ?? { pdf: false, cbz: false };
+      if (ext === '.pdf') rec.pdf = true;
+      if (ext === '.cbz') rec.cbz = true;
+      foundById.set(gid, rec);
+    }
+
+    for (const [gid, rec] of foundById) {
+      if ((!wantsPdf || rec.pdf) && (!wantsCbz || rec.cbz)) {
+        completed.add(gid);
       }
     }
     return completed;
@@ -181,17 +202,18 @@ export function scanCompletedIds(
       : getPdfPath(entryDir, entry.name);
     const hasPdf = isNonEmptyFileSync(pdfPath);
 
-    if (outputFormat === 'pdf') {
-      if (hasPdf) completed.add(gid);
-      continue;
+    const cbzPath = flat
+      ? path.join(outputDir, `${entry.name}.cbz`)
+      : getCbzPath(entryDir, entry.name);
+    const hasCbz = isNonEmptyFileSync(cbzPath);
+
+    let hasImages = false;
+    if (wantsImage) {
+      if (totalPages === null) continue;
+      hasImages = getPageImagesSync(entryDir).length >= totalPages;
     }
 
-    if (totalPages === null) continue;
-    const hasImages = getPageImagesSync(entryDir).length >= totalPages;
-
-    if (outputFormat === 'image' && hasImages) {
-      completed.add(gid);
-    } else if (outputFormat === 'both' && hasImages && hasPdf) {
+    if ((!wantsImage || hasImages) && (!wantsPdf || hasPdf) && (!wantsCbz || hasCbz)) {
       completed.add(gid);
     }
   }
@@ -202,17 +224,19 @@ export function scanCompletedIds(
 export async function isGalleryComplete(
   galleryDir: string,
   totalPages: number,
-  outputFormat: OutputFormat = 'image',
+  outputFormats: OutputFormat[] = ['image'],
   folderName?: string,
 ): Promise<boolean> {
-  if (!fsSync.existsSync(galleryDir)) {
+  if (!fsSync.existsSync(galleryDir) || outputFormats.length === 0) {
     return false;
   }
   const hasImages = (await getPageImages(galleryDir)).length >= totalPages;
-  const pdfPath = getPdfPath(galleryDir, folderName);
-  const hasPdf = isNonEmptyFileSync(pdfPath);
+  const hasPdf = isNonEmptyFileSync(getPdfPath(galleryDir, folderName));
+  const hasCbz = isNonEmptyFileSync(getCbzPath(galleryDir, folderName));
 
-  if (outputFormat === 'pdf') return hasPdf;
-  if (outputFormat === 'both') return hasImages && hasPdf;
-  return hasImages;
+  return (
+    (!outputFormats.includes('image') || hasImages) &&
+    (!outputFormats.includes('pdf') || hasPdf) &&
+    (!outputFormats.includes('cbz') || hasCbz)
+  );
 }
