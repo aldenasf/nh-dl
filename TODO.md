@@ -17,7 +17,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 
 ## Security & LAN Exposure
 
-- [ ] **Restrict mutating/filesystem endpoints when `--expose` is enabled (`src/web/server.ts`)**
+- [x] **Restrict mutating/filesystem endpoints when `--expose` is enabled (`src/web/server.ts`)**
   - The CLI advertises exposed LAN mode as read-only, yet remote LAN clients can currently call `POST /api/library-dir` (allowing arbitrary host path probing and switching the served directory), `PATCH /api/state`, and `POST /api/rescan`. Restrict `/api/library-dir` (and optionally state mutations) to loopback clients or require explicit opt-in / PIN.
 
 ## Web Reader Limitations & Enhancements

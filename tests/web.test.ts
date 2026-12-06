@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { LibraryIndex } from '../src/web/library.js';
-import { createWebServer } from '../src/web/server.js';
+import { createWebServer, isLoopbackAddress } from '../src/web/server.js';
 import { loadWebState, updateWebState } from '../src/web/state.js';
 
 const tempDirs: string[] = [];
@@ -195,5 +195,53 @@ describe('Web server HTTP API and security', () => {
             headers: { Authorization: `Basic ${Buffer.from(':1234').toString('base64')}` },
         });
         assert.equal(withBasic.status, 200);
+    });
+
+    it('blocks mutating and filesystem endpoints for non-loopback LAN clients', async () => {
+        assert.equal(isLoopbackAddress('127.0.0.1'), true);
+        assert.equal(isLoopbackAddress('::1'), true);
+        assert.equal(isLoopbackAddress('::ffff:127.0.0.1'), true);
+        assert.equal(isLoopbackAddress('192.168.1.42'), false);
+        assert.equal(isLoopbackAddress(undefined), false);
+
+        const root = await makeTmpDir();
+        const downloadsDir = path.join(root, 'downloads');
+        await fs.mkdir(downloadsDir, { recursive: true });
+
+        const { server } = createWebServer({
+            outputDir: downloadsDir,
+            statePath: path.join(root, '.nh_dl_web.json'),
+            isLocalClient: () => false,
+        });
+        activeServers.push(server);
+
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const port = (server.address() as AddressInfo).port;
+        const base = `http://127.0.0.1:${port}`;
+
+        // Read-only endpoints remain accessible
+        const listRes = await fetch(`${base}/api/galleries`);
+        assert.equal(listRes.status, 200);
+
+        const stateRes = await fetch(`${base}/api/state`);
+        assert.equal(stateRes.status, 200);
+
+        // Mutating / filesystem endpoints are blocked
+        const dirRes = await fetch(`${base}/api/library-dir`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: root }),
+        });
+        assert.equal(dirRes.status, 403);
+
+        const rescanRes = await fetch(`${base}/api/rescan`, { method: 'POST' });
+        assert.equal(rescanRes.status, 403);
+
+        const patchRes = await fetch(`${base}/api/state`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ toggle_bookmark: '101' }),
+        });
+        assert.equal(patchRes.status, 403);
     });
 });

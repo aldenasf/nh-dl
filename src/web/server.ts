@@ -139,6 +139,7 @@ export interface WebServerOptions {
     useSavedLibraryDir?: boolean;
     staticDir?: string;
     pin?: string;
+    isLocalClient?: (req: http.IncomingMessage) => boolean;
 }
 
 function timingSafeMatch(a: string, b: string): boolean {
@@ -172,12 +173,20 @@ function isAuthorized(req: http.IncomingMessage, pin: string, sessionToken: stri
     }
 }
 
+export function isLoopbackAddress(addr: string | undefined): boolean {
+    if (!addr) return false;
+    return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
 export function createWebServer(options: WebServerOptions): {
     server: http.Server;
     library: LibraryIndex;
 } {
     const statePath = options.statePath ?? WEB_STATE_FILE;
     const staticDir = options.staticDir ?? STATIC_DIR;
+    const isLocalClient =
+        options.isLocalClient ??
+        ((req: http.IncomingMessage) => isLoopbackAddress(req.socket.remoteAddress));
 
     let effectiveDir = options.outputDir;
     if (options.useSavedLibraryDir) {
@@ -297,6 +306,10 @@ export function createWebServer(options: WebServerOptions): {
             }
 
             if (method === 'POST' && pathname === '/api/rescan') {
+                if (!isLocalClient(req)) {
+                    sendJson(res, 403, { error: 'Rescan is restricted to local clients.' });
+                    return;
+                }
                 const count = library.rescan();
                 const resolvedDir = fsSync.existsSync(library.outputDir)
                     ? path.resolve(library.outputDir)
@@ -310,6 +323,12 @@ export function createWebServer(options: WebServerOptions): {
             }
 
             if (method === 'POST' && pathname === '/api/library-dir') {
+                if (!isLocalClient(req)) {
+                    sendJson(res, 403, {
+                        error: 'Changing library folder is restricted to local clients.',
+                    });
+                    return;
+                }
                 let payload: Record<string, unknown> | null;
                 try {
                     payload = await readJsonBody(req);
@@ -363,6 +382,10 @@ export function createWebServer(options: WebServerOptions): {
             }
 
             if (method === 'PATCH' && pathname === '/api/state') {
+                if (!isLocalClient(req)) {
+                    sendJson(res, 403, { error: 'State changes are restricted to local clients.' });
+                    return;
+                }
                 let payload: Record<string, unknown> | null;
                 try {
                     payload = await readJsonBody(req);
