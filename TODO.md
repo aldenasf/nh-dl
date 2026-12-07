@@ -22,6 +22,28 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - Honor `options.signal` in `httpsGetBuffer()` and `NHentaiClient` (including retry `sleep()` delays and paginated `search`/`favorites` fetches) so `Ctrl+C` and menu cancellations abort immediately.
 - [x] **Suppress `SpinnerStatus` output when backgrounded (`src/ui.ts`, `src/main.ts`)**
   - Gate `SpinnerStatus` stdout writes on attachment state so `createAuthenticatedUser()` does not corrupt `@clack/prompts` if `download_favorites` is detached during authentication.
+- [ ] **Backoff in `downloadFile` ignores `AbortSignal` (`src/downloader.ts`)**
+  - The mirror-rotation delay uses a bare `setTimeout` with no signal, so `Ctrl+C` during backoff waits up to a couple of seconds, and the limiter slot is held during the sleep. Use the existing `sleepWithSignal` helper and release the slot before sleeping. (The earlier "Wire AbortSignal" item above is marked done but this path was missed.)
+- [ ] **Overall download timeout kills slow but progressing downloads (`src/dns.ts`, `httpsDownloadToFile`)**
+  - `overallTimer` is set to `timeoutMs` (20s) at request start and never reset, so it is a total-elapsed limit rather than an idle limit. Any image that takes more than 20s in total is destroyed and retried, which wastes bandwidth on slow connections. Reset the timer on each `data` chunk, or drop it and rely on the socket `timeout` event.
+- [ ] **`failed_codes.txt` is overwritten and written to the working directory (`src/main.ts`, `downloadCodesList`)**
+  - The file is written to a relative path, so it lands in the current working directory instead of the output folder. It is also overwritten whenever a run has failures, so a later run's failures replace an earlier run's list. Write it under `outputDir` and merge with any existing list, deduplicating codes. This is a prerequisite for the retry workflow below.
+- [ ] **Unattempted codes are reported as failed after an abort (`src/main.ts`, `downloadCodesList`)**
+  - When a run is aborted, the remaining codes are pushed to `failed`, so the summary and `failed_codes.txt` count them as failures. Track them separately as "not attempted".
+- [ ] **One gallery's filesystem error aborts the whole batch (`src/downloader.ts`, `downloadGallery`; `src/main.ts`, `downloadCodesList`)**
+  - `createGalleryDir`, `getPageImages`, and `fs.mkdtemp` are not inside a try block, so an `EACCES` or full-disk error on one gallery rejects the promise. `downloadCodesList` has no per-item catch, and its `finally` does not close `ownedWeb`. In CLI mode the process exits and the web server goes down with it. In interactive mode the job ends with `errorMessage`, the rest of the queue is dropped, and no `failed_codes.txt` is written. Wrap each gallery in a try/catch that returns `{ ok: false, message }`.
+- [ ] **Web reader stop can leave the interactive menu stuck (`src/interactive.ts`, `watchServeView`)**
+  - On Ctrl+C or `q`, the code calls `void stopSessionWebServer(session).then(() => { … resolve(); })` with no `.catch`. If `server.close()` fails, the promise never resolves and the menu hangs. Add a catch that still resolves.
+- [ ] **Re-attaching a download repeats log lines (`src/ui.ts`, `AttachableProgress`)**
+  - `logLine` always appends to `bufferedLogs`, even while attached and already on screen. `attach()` replays the last 10 lines, so lines shown just before a detach appear twice. Track the last line shown, or only buffer lines while detached.
+- [ ] **Web server trusts the socket address for "local" checks (`src/web/server.ts`, `isLocalClient`)**
+  - `isLoopbackAddress(req.socket.remoteAddress)` is the only gate on `POST /api/library-dir`, `POST /api/rescan`, and `PATCH /api/state`. A reverse proxy or tunnel on the same machine (nginx, Caddy, Cloudflare Tunnel, Tailscale Serve) makes every request look loopback, so remote users pass the check. Document this, refuse to trust the check when forwarding headers such as `X-Forwarded-For` are present, and confirm that `--expose` always requires a PIN.
+- [ ] **Redirects forward the API `Authorization` header to other hosts (`src/dns.ts`, `httpsGetBuffer` and `httpsDownloadToFile`)**
+  - Redirects are followed with `{ ...options }`, which keeps `headers`, including `Authorization: Key …` from `src/api.ts`. If a redirect ever leaves the original host, the credential goes with it. Strip `Authorization` when the redirect host differs.
+- [ ] **PDF cover may be a soft mask or thumbnail instead of the cover (`src/web/server.ts`, `extractFirstPdfImage`)**
+  - The function returns the first image XObject it finds, which can be an `/SMask` alpha channel or a small thumbnail. Skip images with `/SMask` or `/ImageMask`, prefer the largest `Width × Height`, and wrap each image in its own try so one bad stream doesn't stop the search.
+- [ ] `timingSafeMatch` leaks PIN length (`src/web/server.ts`)
+  - It returns early on length mismatch. Hash both values (e.g., SHA-256) before comparing.
 
 ## Security & LAN Exposure
 
@@ -63,13 +85,17 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 - [ ] **Offline format conversion (`nh-dl convert`)**
   - Convert existing local image galleries (using local `info.json` and page images) into `.pdf` or `.cbz` without fetching metadata from the nhentai API.
 - [ ] **Retry workflow for `failed_codes.txt` (`src/interactive.ts`, `src/cli.ts`)**
-  - Surface a `Retry failed codes (N)` option in the interactive menu when a non-empty `failed_codes.txt` exists, and add a `--retry-failed` flag to `download`.
+  - Surface a `Retry failed codes (N)` option in the interactive menu when a non-empty `failed_codes.txt` exists, and add a `--retry-failed` flag to `download`. Depends on the `failed_codes.txt` location and merge fix above.
 - [ ] **Configurable inter-gallery delay (`--delay <ms>` in `src/cli.ts`, `src/main.ts`)**
   - Add an optional pause between gallery downloads in `downloadCodesList()` to avoid rate limits on large `search` or `favorites` batches.
 
 ## Performance & Maintenance
 
 - [ ] **Cache `LibraryIndex.rescan()` entries (`src/web/library.ts`)**
-  - Cache scanned `GalleryEntry` objects keyed by `(path, mtimeMs, size)` so unchanged `.cbz`, `.pdf`, and gallery folders are not re-read and unzipped on every live `--serve` rescan.
+  - Cache scanned `GalleryEntry` objects keyed by `(path, mtimeMs, size)` so unchanged `.cbz`, `.pdf`, and gallery folders are not re-read and unzipped on every live `--serve` rescan. This also covers the per-request costs below.
+- [ ] **Batch library rescans during downloads (`src/main.ts`, `downloadCodesList`)**
+  - `activeWeb.library.rescan()` runs after every successful gallery, so a large batch against a large library rescans many times. Coalesce rescans, e.g., at most once every few seconds, or once per batch.
+- [ ] **Avoid per-request full reads of CBZ and PDF files (`src/web/server.ts`)**
+  - Every CBZ page request reads and unzips the whole archive, and every PDF cover request re-parses the whole PDF with `pdf-lib`. Cache the extracted bytes or the parsed cover, keyed by `(path, mtimeMs, size)`.
 - [x] **Sync documentation with current features (`AGENTS.md`, `README.md`)**
   - Update `AGENTS.md` to note that `src/web/library.ts` indexes `.cbz` archives and parses `ComicInfo.xml`, and document the interactive session hotkeys (`m` / `Esc` to background, `w` to toggle Web UI, live menu progress) in `README.md`.
