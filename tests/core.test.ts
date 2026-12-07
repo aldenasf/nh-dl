@@ -31,7 +31,7 @@ import {
     promptWebReaderOptions,
     runInteractiveSession,
 } from '../src/interactive.js';
-import type { DownloadJob } from '../src/main.js';
+import { downloadCodesList, type DownloadJob } from '../src/main.js';
 import { buildPdfFromImages, resetPdfEngineCache, resolvePdfEngine } from '../src/pdf.js';
 import {
     loadState,
@@ -1545,6 +1545,59 @@ describe('AttachableProgress and TerminalKeyListener', () => {
 
         listener.stop();
         assert.deepEqual(rawModes, [true, false]);
+    });
+
+    it('suppresses batch summary when progress is detached mid-run', async () => {
+        const dir = await makeTmpDir();
+        const gDir = path.join(dir, '[101] Cached');
+        await fs.mkdir(gDir, { recursive: true });
+        await fs.writeFile(path.join(gDir, 'info.json'), JSON.stringify({ id: 101, pages: 1 }));
+        await fs.writeFile(path.join(gDir, '001.jpg'), 'img');
+
+        const progress = new AttachableProgress({
+            start() {},
+            stop() {},
+            setBatchProgress() {},
+            setGalleryProgress() {},
+            clearGalleryProgress() {},
+            logLine() {},
+        });
+
+        const logs: string[] = [];
+        const origLog = console.log;
+        console.log = (...args: unknown[]) => {
+            logs.push(args.map(String).join(' '));
+        };
+
+        try {
+            progress.detach();
+            await downloadCodesList(
+                [101],
+                {
+                    mode: 'download_file',
+                    output: dir,
+                    folderName: 'both',
+                    formats: ['image'],
+                    flat: false,
+                    concurrency: 1,
+                    saveInfo: true,
+                },
+                undefined,
+                {
+                    progress,
+                    manageWebServer: false,
+                    manageSigInt: false,
+                    suppressSummary: () => !progress.attached,
+                },
+            );
+        } finally {
+            console.log = origLog;
+        }
+
+        assert.equal(
+            logs.some((line) => line.includes('Summary') || line.includes('Total queued')),
+            false,
+        );
     });
 });
 

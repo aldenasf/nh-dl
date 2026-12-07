@@ -14,7 +14,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - `#/settings`, `src/web/state.ts`, and `styles.css` (`.fit-original`) all support `fit: "original"`, but the reader Settings modal only offers `Fit horizontally` (`width`) and `Fit on screen` (`height`), and pressing `F` only toggles between `width` and `height`.
 - [x] **Read CLI version dynamically from `package.json` (`src/cli.ts`)**
   - Version `'1.0.0'` is hardcoded in `program.version(...)` and `formatCliHelp`. Also update the `setup-fast-pdf` alias check in `setupCmd.action` to inspect the parsed command/argv instead of global `process.argv`.
-- [ ] **Defer background summary suppression check (`src/main.ts`)**
+- [x] **Defer background summary suppression check (`src/main.ts`)**
   - `startDownloadJob` evaluates `suppressSummary: !progress.attached` when the job starts rather than when it finishes; if detached mid-run (`m` / `Esc`), `downloadCodesList` prints the batch summary over active `@clack/prompts` menus. Pass a thunk (`shouldSuppressSummary: () => !progress.attached`) evaluated right before printing.
 - [ ] **Fix `FlateDecode` PDF cover extraction (`src/web/server.ts`)**
   - In `extractFirstPdfImage()`, raw zlib-compressed `FlateDecode` XObject streams are served as `image/png` without a PNG header/`IHDR` chunk and fail to render in browsers. Decode and encode them via `fast-png` using `/Width`, `/Height`, and `/ColorSpace`, or return `null` so the UI falls back to the placeholder cleanly.

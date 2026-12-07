@@ -40,7 +40,7 @@ export interface DownloadRuntimeOptions {
     getWebServer?: () => RunningWebServer | null;
     manageWebServer?: boolean;
     manageSigInt?: boolean;
-    suppressSummary?: boolean;
+    suppressSummary?: boolean | (() => boolean);
     onProgressUpdate?: (stats: {
         done: number;
         total: number;
@@ -188,7 +188,12 @@ export async function downloadCodesList(
         await fs.writeFile(failedFile, `${failed.join('\n')}\n`, 'utf8');
     }
 
-    if (!runtimeOpts.suppressSummary) {
+    const suppressSummary =
+        typeof runtimeOpts.suppressSummary === 'function'
+            ? runtimeOpts.suppressSummary()
+            : Boolean(runtimeOpts.suppressSummary);
+
+    if (!suppressSummary) {
         if (interrupted) {
             printWarning('Download interrupted. Cleaned up in-flight temporary files.');
         }
@@ -515,7 +520,7 @@ export function startDownloadJob(
                 getWebServer,
                 manageWebServer: false,
                 manageSigInt: false,
-                suppressSummary: !progress.attached,
+                suppressSummary: () => !progress.attached,
                 onProgressUpdate: (stats) => {
                     job.done = stats.done;
                     job.total = stats.total;
