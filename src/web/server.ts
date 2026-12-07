@@ -576,7 +576,7 @@ export function createWebServer(options: WebServerOptions): {
     return { server, library, notifyLibraryUpdated };
 }
 
-function getLanAddresses(): string[] {
+export function getLanAddresses(): string[] {
     const ips: string[] = [];
     const interfaces = os.networkInterfaces();
     for (const entries of Object.values(interfaces)) {

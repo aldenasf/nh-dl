@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type {
     ConfirmOptions,
     MultiSelectOptions,
@@ -8,6 +9,7 @@ import type {
 import * as clack from '@clack/prompts';
 import chalk from 'chalk';
 import { parseCodes } from './cli.js';
+import type { DownloadJob } from './main.js';
 import { DEFAULT_WASM_PDF_WARNING, isFastPdfAvailable, setupFastPdf } from './pdf.js';
 import {
     getUserConfigPath,
@@ -17,15 +19,27 @@ import {
     saveUserConfig,
 } from './state.js';
 import type { CliConfig, CliState, FolderNamingScheme, OutputFormat, SearchSort } from './types.js';
-import { DEFAULT_WEB_PORT } from './web/server.js';
+import { type KeypressInputStream, printInfo, printWarning, TerminalKeyListener } from './ui.js';
+import {
+    DEFAULT_WEB_PORT,
+    getLanAddresses,
+    type RunningWebServer,
+    startWebServer,
+} from './web/server.js';
 
 const ACCENT = chalk.hex('#ed2553');
 const BADGE = chalk.bgHex('#ed2553').white.bold(' nh-dl ');
 
+export class BackToMenuError extends Error {
+    constructor() {
+        super('Return to menu');
+        this.name = 'BackToMenuError';
+    }
+}
+
 function guardCancel<T>(value: T): Exclude<T, symbol> {
     if (clack.isCancel(value)) {
-        clack.cancel('Aborted.');
-        process.exit(0);
+        throw new BackToMenuError();
     }
     return value as Exclude<T, symbol>;
 }
@@ -87,26 +101,18 @@ export interface WebReaderPromptConfig {
     pin?: string;
 }
 
-export async function promptWebReaderOptions(
+export async function promptWebEndpointOptions(
     prompts: PromptAdapter = createDefaultPromptAdapter(),
-    message = 'Launch local web reader while downloading?',
-): Promise<WebReaderPromptConfig> {
-    const serve = await prompts.confirm({
-        message,
-        initialValue: false,
-    });
-
-    if (!serve) {
-        return { serve: false, port: DEFAULT_WEB_PORT, expose: false };
-    }
-
+    defaults: { port?: number; expose?: boolean } = {},
+): Promise<{ port: number; expose: boolean; pin?: string }> {
+    const defaultPort = defaults.port ?? DEFAULT_WEB_PORT;
     const portStr = (
         await prompts.text({
             message: 'Web reader port',
-            defaultValue: String(DEFAULT_WEB_PORT),
-            placeholder: String(DEFAULT_WEB_PORT),
+            defaultValue: String(defaultPort),
+            placeholder: String(defaultPort),
             validate: (value) => {
-                const n = Number((value ?? '').trim() || DEFAULT_WEB_PORT);
+                const n = Number((value ?? '').trim() || defaultPort);
                 if (!Number.isInteger(n) || n < 1 || n > 65535) {
                     return 'Enter a port between 1 and 65535';
                 }
@@ -117,7 +123,7 @@ export async function promptWebReaderOptions(
 
     const expose = await prompts.confirm({
         message: 'Expose web reader to local network (LAN)?',
-        initialValue: false,
+        initialValue: defaults.expose ?? false,
     });
 
     let pin: string | undefined;
@@ -131,10 +137,29 @@ export async function promptWebReaderOptions(
     }
 
     return {
-        serve: true,
-        port: Number.parseInt(portStr || String(DEFAULT_WEB_PORT), 10),
+        port: Number.parseInt(portStr || String(defaultPort), 10),
         expose,
         pin,
+    };
+}
+
+export async function promptWebReaderOptions(
+    prompts: PromptAdapter = createDefaultPromptAdapter(),
+    message = 'Launch local web reader while downloading?',
+): Promise<WebReaderPromptConfig> {
+    const serve = await prompts.confirm({
+        message,
+        initialValue: false,
+    });
+
+    if (!serve) {
+        return { serve: false, port: DEFAULT_WEB_PORT, expose: false };
+    }
+
+    const endpoint = await promptWebEndpointOptions(prompts);
+    return {
+        serve: true,
+        ...endpoint,
     };
 }
 
@@ -182,13 +207,16 @@ async function promptFavoritesCredentials(
     return { token: savedCreds.token, apiKey: savedCreds.apiKey };
 }
 
-export async function promptFavoritesConfig(
+async function promptDownloadTargetOptions(
     state: CliState,
-    savedCreds: { token?: string; apiKey?: string },
-    prompts: PromptAdapter = createDefaultPromptAdapter(),
-): Promise<CliConfig> {
-    const creds = await promptFavoritesCredentials(prompts, savedCreds);
-
+    prompts: PromptAdapter,
+): Promise<{
+    output: string;
+    folderName: FolderNamingScheme;
+    formats: OutputFormat[];
+    flat: boolean;
+    concurrency: number;
+}> {
     const outStr = stripQuotes(
         await prompts.text({
             message: 'Output directory',
@@ -243,6 +271,23 @@ export async function promptFavoritesConfig(
         })
     ).trim();
 
+    return {
+        output: outStr || state.output,
+        folderName,
+        formats,
+        flat,
+        concurrency: Number.parseInt(concStr || String(state.concurrency), 10),
+    };
+}
+
+export async function promptFavoritesConfig(
+    state: CliState,
+    savedCreds: { token?: string; apiKey?: string },
+    prompts: PromptAdapter = createDefaultPromptAdapter(),
+): Promise<CliConfig> {
+    const creds = await promptFavoritesCredentials(prompts, savedCreds);
+    const target = await promptDownloadTargetOptions(state, prompts);
+
     const fullSync = await prompts.confirm({
         message: 'Fetch all favorite pages, even when already-downloaded pages are encountered?',
         initialValue: false,
@@ -258,11 +303,7 @@ export async function promptFavoritesConfig(
         interactive: true,
         token: creds.token,
         apiKey: creds.apiKey,
-        output: outStr || state.output,
-        folderName,
-        formats,
-        flat,
-        concurrency: Number.parseInt(concStr || String(state.concurrency), 10),
+        ...target,
         fullSync,
         serve: web.serve,
         port: web.port,
@@ -359,17 +400,17 @@ export function formatSummaryCard(config: CliConfig): string {
     return lines.join('\n');
 }
 
-async function confirmSummaryAndStart(config: CliConfig): Promise<CliConfig> {
+async function confirmSummaryAndStart(
+    config: CliConfig,
+    prompts: PromptAdapter = createDefaultPromptAdapter(),
+): Promise<CliConfig> {
     clack.note(formatSummaryCard(config), ACCENT('Run Summary'));
-    const proceed = guardCancel(
-        await clack.confirm({
-            message: 'Proceed?',
-            initialValue: true,
-        }),
-    );
+    const proceed = await prompts.confirm({
+        message: 'Proceed?',
+        initialValue: true,
+    });
     if (!proceed) {
-        clack.cancel('Aborted.');
-        process.exit(0);
+        throw new BackToMenuError();
     }
     clack.outro(ACCENT('Starting…'));
     return config;
@@ -466,30 +507,568 @@ export async function promptInteractive(): Promise<CliConfig> {
         { value: 'setup', label: 'Setup default API key & fast PDF engine' },
     );
 
-    const mode = guardCancel(
-        await clack.select<MenuChoice>({
-            message: 'Select mode',
-            options,
-        }),
+    const mode = await prompts.select<MenuChoice>({
+        message: 'Select mode',
+        options,
+    });
+    return promptInteractiveForMode(mode, state, prompts);
+}
+
+export interface InteractiveSession {
+    activeDownload: DownloadJob | null;
+    webServer: RunningWebServer | null;
+    webConfig: {
+        outputDir: string;
+        port: number;
+        host?: string;
+        expose: boolean;
+        pin?: string;
+    };
+    lastCompletedNotice: string | null;
+}
+
+export interface SessionDependencies {
+    startDownloadJob: (
+        config: CliConfig,
+        getWebServer: () => RunningWebServer | null,
+        onFinished?: (job: DownloadJob) => void,
+    ) => DownloadJob;
+    runExportFavorites: (config: CliConfig) => Promise<void>;
+    prompts?: PromptAdapter;
+    stdin?: KeypressInputStream;
+    startWeb?: typeof startWebServer;
+}
+
+type SessionMenuChoice =
+    | 'view_download'
+    | 'cancel_download'
+    | 'view_serve'
+    | 'stop_serve'
+    | 'repeat_last'
+    | 'download_file'
+    | 'download_search'
+    | 'download_favorites'
+    | 'export_favorites'
+    | 'serve'
+    | 'setup'
+    | 'exit';
+
+async function ensureWebServer(
+    session: InteractiveSession,
+    opts: {
+        outputDir: string;
+        port?: number;
+        host?: string;
+        expose?: boolean;
+        pin?: string;
+        useSavedLibraryDir?: boolean;
+    },
+    startWebFn: typeof startWebServer = startWebServer,
+): Promise<RunningWebServer | null> {
+    if (session.webServer) {
+        const sameDir =
+            path.resolve(session.webServer.library.outputDir) === path.resolve(opts.outputDir);
+        if (sameDir) {
+            return session.webServer;
+        }
+        await session.webServer.close();
+        session.webServer = null;
+    }
+
+    const server = await startWebFn({
+        outputDir: opts.outputDir,
+        port: opts.port ?? session.webConfig.port,
+        host: opts.host ?? session.webConfig.host,
+        expose: opts.expose ?? session.webConfig.expose,
+        pin: opts.pin ?? session.webConfig.pin,
+        useSavedLibraryDir: opts.useSavedLibraryDir ?? false,
+    });
+    session.webServer = server;
+    session.webConfig = {
+        outputDir: opts.outputDir,
+        port: opts.port ?? session.webConfig.port,
+        host: opts.host ?? session.webConfig.host,
+        expose: opts.expose ?? session.webConfig.expose,
+        pin: opts.pin ?? session.webConfig.pin,
+    };
+    return server;
+}
+
+async function stopSessionWebServer(session: InteractiveSession): Promise<void> {
+    if (!session.webServer) return;
+    await session.webServer.close();
+    session.webServer = null;
+}
+
+export async function watchDownloadView(
+    session: InteractiveSession,
+    job: DownloadJob,
+    stdin?: KeypressInputStream,
+    startWebFn: typeof startWebServer = startWebServer,
+): Promise<'menu' | 'finished'> {
+    job.progress.attach();
+    printInfo(
+        chalk.dim(
+            'Controls: [m / Esc] Menu (keep downloading) • [w] Toggle Web UI • [Ctrl+C] Abort',
+        ),
     );
 
+    let togglingWeb = false;
+    let resolveMenu!: () => void;
+    const menuPromise = new Promise<'menu'>((resolve) => {
+        resolveMenu = () => resolve('menu');
+    });
+
+    const listener = new TerminalKeyListener((key) => {
+        if (key.ctrl && key.name === 'c') {
+            if (job.abortController.signal.aborted) {
+                process.exit(130);
+            }
+            job.abortController.abort();
+            job.progress.logLine(chalk.yellow('! Aborting download and cleaning up...'));
+            return;
+        }
+
+        if (key.name === 'escape' || (!key.ctrl && !key.meta && key.name === 'm')) {
+            job.progress.detach();
+            resolveMenu();
+            return;
+        }
+
+        if (!key.ctrl && !key.meta && key.name === 'w') {
+            if (togglingWeb) return;
+            togglingWeb = true;
+            void (async () => {
+                try {
+                    if (session.webServer) {
+                        await stopSessionWebServer(session);
+                        job.progress.logLine(`${chalk.yellow('!')} Web reader stopped.`);
+                    } else {
+                        await ensureWebServer(
+                            session,
+                            {
+                                outputDir: job.config.output,
+                                port: job.config.port ?? session.webConfig.port,
+                                host: job.config.host ?? session.webConfig.host,
+                                expose: job.config.expose ?? session.webConfig.expose,
+                                pin: job.config.pin ?? session.webConfig.pin,
+                            },
+                            startWebFn,
+                        );
+                        job.progress.logLine(
+                            `${chalk.green('✓')} Web reader started on port ${session.webConfig.port}.`,
+                        );
+                    }
+                } catch (err) {
+                    job.progress.logLine(
+                        `${chalk.red('×')} Web reader error: ${(err as Error).message}`,
+                    );
+                } finally {
+                    togglingWeb = false;
+                }
+            })();
+        }
+    }, stdin);
+
+    listener.start();
+    try {
+        const outcome = await Promise.race([
+            job.promise.then(() => 'finished' as const),
+            menuPromise,
+        ]);
+        return outcome;
+    } finally {
+        listener.stop();
+    }
+}
+
+export async function watchServeView(
+    session: InteractiveSession,
+    stdin?: KeypressInputStream,
+    showStatus = true,
+): Promise<void> {
+    if (showStatus && session.webServer) {
+        const { port, expose, host, pin } = session.webConfig;
+        const resolvedDir = path.resolve(session.webServer.library.outputDir);
+        const count = session.webServer.library.entries.size;
+        const isLocalOnly =
+            !expose && (!host || host === '127.0.0.1' || host === 'localhost' || host === '::1');
+        const statusLines = [
+            `${chalk.dim('Local URL  ')} ${chalk.bold.underline(`http://127.0.0.1:${port}`)}`,
+        ];
+        if (!isLocalOnly) {
+            for (const ip of getLanAddresses()) {
+                statusLines.push(
+                    `${chalk.dim('LAN URL    ')} ${chalk.bold.underline(`http://${ip}:${port}`)}`,
+                );
+            }
+        }
+        statusLines.push(
+            `${chalk.dim('Library    ')} ${resolvedDir} ${chalk.dim(`(${count} galleries)`)}`,
+        );
+        statusLines.push(
+            `${chalk.dim('LAN Expose ')} ${expose ? chalk.yellow('Yes (0.0.0.0)') : 'No (127.0.0.1)'}`,
+        );
+        if (pin) {
+            statusLines.push(`${chalk.dim('PIN        ')} ${chalk.green('Protected')}`);
+        }
+        clack.note(statusLines.join('\n'), ACCENT('Web UI Status'));
+    }
+
+    printInfo(
+        chalk.dim(
+            'Controls: [m / Esc] Menu (keep server running) • [q / Ctrl+C] Stop server & menu',
+        ),
+    );
+
+    await new Promise<void>((resolve) => {
+        let closing = false;
+        const listener = new TerminalKeyListener((key) => {
+            if (closing) return;
+            if (key.name === 'escape' || (!key.ctrl && !key.meta && key.name === 'm')) {
+                listener.stop();
+                resolve();
+                return;
+            }
+            if ((key.ctrl && key.name === 'c') || (!key.ctrl && !key.meta && key.name === 'q')) {
+                closing = true;
+                listener.stop();
+                void stopSessionWebServer(session).then(() => {
+                    printWarning('Web reader stopped.');
+                    resolve();
+                });
+            }
+        }, stdin);
+        listener.start();
+    });
+}
+
+export async function runInteractiveSession(
+    deps: SessionDependencies,
+    initialConfig?: CliConfig,
+): Promise<void> {
+    const prompts = deps.prompts ?? createDefaultPromptAdapter();
+    const startWebFn = deps.startWeb ?? startWebServer;
+    const state = loadState();
+
+    const session: InteractiveSession = {
+        activeDownload: null,
+        webServer: null,
+        webConfig: {
+            outputDir: state.output,
+            port: DEFAULT_WEB_PORT,
+            expose: false,
+        },
+        lastCompletedNotice: null,
+    };
+
+    const handleConfig = async (config: CliConfig): Promise<void> => {
+        if (config.mode === 'setup') {
+            await promptSetupInteractive();
+            return;
+        }
+
+        if (config.mode === 'export_favorites') {
+            await deps.runExportFavorites(config);
+            return;
+        }
+
+        if (config.mode === 'serve') {
+            await ensureWebServer(
+                session,
+                {
+                    outputDir: config.output,
+                    port: config.port,
+                    host: config.host,
+                    expose: config.expose,
+                    pin: config.pin,
+                    useSavedLibraryDir: !config.outputExplicit,
+                },
+                startWebFn,
+            );
+            await watchServeView(session, deps.stdin, false);
+            return;
+        }
+
+        if (config.serve) {
+            await ensureWebServer(
+                session,
+                {
+                    outputDir: config.output,
+                    port: config.port,
+                    host: config.host,
+                    expose: config.expose,
+                    pin: config.pin,
+                },
+                startWebFn,
+            );
+        }
+
+        const job = deps.startDownloadJob(
+            config,
+            () => session.webServer,
+            (finishedJob) => {
+                if (session.activeDownload === finishedJob) {
+                    session.activeDownload = null;
+                }
+                if (!finishedJob.progress.attached) {
+                    if (finishedJob.errorMessage) {
+                        session.lastCompletedNotice = chalk.red(
+                            `Background download failed: ${finishedJob.errorMessage}`,
+                        );
+                    } else if (finishedJob.interrupted) {
+                        session.lastCompletedNotice = chalk.yellow(
+                            'Background download was aborted.',
+                        );
+                    } else {
+                        session.lastCompletedNotice = chalk.green(
+                            `Background download finished (${finishedJob.succeeded}/${finishedJob.total} succeeded, ${finishedJob.failed.length} failed).`,
+                        );
+                    }
+                }
+            },
+        );
+        session.activeDownload = job;
+        await watchDownloadView(session, job, deps.stdin, startWebFn);
+    };
+
+    if (initialConfig) {
+        try {
+            await handleConfig(initialConfig);
+        } catch (err) {
+            if (!(err instanceof BackToMenuError)) {
+                clack.log.error((err as Error).message || String(err));
+            }
+        }
+    }
+
+    while (true) {
+        const currentState = loadState();
+        clack.intro(`${BADGE} ${chalk.dim('interactive')}`);
+
+        if (session.lastCompletedNotice) {
+            clack.log.info(session.lastCompletedNotice);
+            session.lastCompletedNotice = null;
+        }
+
+        const formatActiveDownloadLabel = (job: DownloadJob): string => {
+            if (job.phase === 'finished') {
+                return job.interrupted
+                    ? 'Active download [aborted]'
+                    : `Active download [finished ${job.succeeded}/${job.total}]`;
+            }
+            if (job.phase === 'fetching') {
+                return 'View active download [fetching…]';
+            }
+            return `View active download [${job.done}/${job.total}]`;
+        };
+
+        const trackedJob = session.activeDownload;
+        const viewDownloadOption: {
+            value: SessionMenuChoice;
+            label: string;
+            hint?: string;
+        } | null = trackedJob
+            ? {
+                  value: 'view_download',
+                  label: formatActiveDownloadLabel(trackedJob),
+              }
+            : null;
+
+        const options: Array<{ value: SessionMenuChoice; label: string; hint?: string }> = [];
+        if (viewDownloadOption) {
+            options.push(viewDownloadOption, {
+                value: 'cancel_download',
+                label: 'Cancel active download',
+            });
+        }
+        if (session.webServer) {
+            options.push(
+                {
+                    value: 'view_serve',
+                    label: `View Web UI status [:${session.webConfig.port}]`,
+                },
+                { value: 'stop_serve', label: 'Stop Web UI server' },
+            );
+        }
+
+        if (!trackedJob) {
+            if (currentState.input.trim()) {
+                options.push({
+                    value: 'repeat_last',
+                    label: 'Repeat last download',
+                    hint: `${currentState.input} • ${currentState.formats.join('+')} • ${currentState.output}`,
+                });
+            }
+
+            options.push(
+                { value: 'download_file', label: 'Download from codes file or list' },
+                { value: 'download_search', label: 'Search nhentai and download' },
+                { value: 'download_favorites', label: 'Download all user favorites directly' },
+            );
+        }
+
+        options.push(
+            { value: 'export_favorites', label: 'Export user favorites to a .txt file' },
+            {
+                value: 'serve',
+                label: session.webServer
+                    ? 'Reconfigure Web UI'
+                    : `Launch local web reader [:${session.webConfig.port}]`,
+            },
+            { value: 'setup', label: 'Setup default API key & fast PDF engine' },
+            { value: 'exit', label: 'Exit' },
+        );
+
+        let liveRefreshTimer: ReturnType<typeof setInterval> | null = null;
+        if (trackedJob && viewDownloadOption) {
+            liveRefreshTimer = setInterval(() => {
+                const nextLabel = formatActiveDownloadLabel(trackedJob);
+                if (nextLabel !== viewDownloadOption.label) {
+                    viewDownloadOption.label = nextLabel;
+                    if (process.stdout.isTTY) {
+                        process.stdout.emit('resize');
+                    }
+                }
+            }, 250);
+        }
+
+        let choice: SessionMenuChoice;
+        try {
+            choice = await prompts.select<SessionMenuChoice>({
+                message: 'Select mode',
+                options,
+            });
+        } catch (err) {
+            if (err instanceof BackToMenuError) {
+                choice = 'exit';
+            } else {
+                throw err;
+            }
+        } finally {
+            if (liveRefreshTimer) {
+                clearInterval(liveRefreshTimer);
+            }
+        }
+
+        if (choice === 'exit') {
+            if (session.activeDownload) {
+                let confirmExit = false;
+                try {
+                    confirmExit = await prompts.confirm({
+                        message: 'A download is still running in the background. Abort and exit?',
+                        initialValue: false,
+                    });
+                } catch (err) {
+                    if (err instanceof BackToMenuError) {
+                        continue;
+                    }
+                    throw err;
+                }
+                if (!confirmExit) {
+                    continue;
+                }
+                session.activeDownload.abortController.abort();
+                await session.activeDownload.promise;
+            }
+            await stopSessionWebServer(session);
+            clack.outro(ACCENT('Goodbye.'));
+            return;
+        }
+
+        if (choice === 'view_download' && session.activeDownload) {
+            await watchDownloadView(session, session.activeDownload, deps.stdin, startWebFn);
+            continue;
+        }
+
+        if (choice === 'cancel_download' && session.activeDownload) {
+            session.activeDownload.abortController.abort();
+            await session.activeDownload.promise;
+            clack.log.warn('Active download cancelled.');
+            continue;
+        }
+
+        if (choice === 'view_serve' && session.webServer) {
+            await watchServeView(session, deps.stdin, true);
+            continue;
+        }
+
+        if (choice === 'stop_serve') {
+            await stopSessionWebServer(session);
+            clack.log.info('Web UI server stopped.');
+            continue;
+        }
+
+        if (choice === 'view_download' || choice === 'cancel_download' || choice === 'view_serve') {
+            continue;
+        }
+
+        const isDownloadChoice =
+            choice === 'repeat_last' ||
+            choice === 'download_file' ||
+            choice === 'download_search' ||
+            choice === 'download_favorites';
+        if (isDownloadChoice && session.activeDownload) {
+            clack.log.warn(
+                'A download is already running in the background. View or cancel it first.',
+            );
+            continue;
+        }
+
+        try {
+            const promptState =
+                choice === 'serve' && session.activeDownload
+                    ? { ...currentState, output: session.activeDownload.config.output }
+                    : currentState;
+            const config = await promptInteractiveForMode(
+                choice,
+                promptState,
+                prompts,
+                session.webConfig,
+            );
+            await handleConfig(config);
+        } catch (err) {
+            if (err instanceof BackToMenuError) {
+                continue;
+            }
+            clack.log.error((err as Error).message || String(err));
+        }
+    }
+}
+
+async function promptInteractiveForMode(
+    mode:
+        | 'repeat_last'
+        | 'download_file'
+        | 'download_search'
+        | 'download_favorites'
+        | 'export_favorites'
+        | 'serve'
+        | 'setup',
+    state: CliState,
+    prompts: PromptAdapter,
+    webDefaults: { port?: number; expose?: boolean } = {},
+): Promise<CliConfig> {
     const savedCreds = resolveCredentials();
 
     if (mode === 'repeat_last') {
-        await promptPdfSetupIfNeeded(state.formats);
-        return confirmSummaryAndStart({
-            mode: 'download_file',
-            interactive: true,
-            input: state.input,
-            output: state.output,
-            folderName: state.folderName,
-            formats: state.formats,
-            flat: state.flat,
-            concurrency: state.concurrency,
-            saveInfo: true,
-            token: savedCreds.token,
-            apiKey: savedCreds.apiKey,
-        });
+        await promptPdfSetupIfNeeded(state.formats, prompts);
+        return confirmSummaryAndStart(
+            {
+                mode: 'download_file',
+                interactive: true,
+                input: state.input,
+                output: state.output,
+                folderName: state.folderName,
+                formats: state.formats,
+                flat: state.flat,
+                concurrency: state.concurrency,
+                saveInfo: true,
+                token: savedCreds.token,
+                apiKey: savedCreds.apiKey,
+            },
+            prompts,
+        );
     }
 
     if (mode === 'setup') {
@@ -508,105 +1087,72 @@ export async function promptInteractive(): Promise<CliConfig> {
 
     if (mode === 'serve') {
         const outStr = stripQuotes(
-            guardCancel(
-                await clack.text({
-                    message: 'Downloads directory',
-                    defaultValue: state.output,
-                    placeholder: state.output,
-                }),
-            ),
-        );
-        const portStr = guardCancel(
-            await clack.text({
-                message: 'Port',
-                defaultValue: String(DEFAULT_WEB_PORT),
-                placeholder: String(DEFAULT_WEB_PORT),
-                validate: (val) => {
-                    const trimmed = (val ?? '').trim();
-                    const n = Number(trimmed || DEFAULT_WEB_PORT);
-                    if (!Number.isInteger(n) || n < 1 || n > 65535) {
-                        return 'Enter a port between 1 and 65535';
-                    }
-                    return undefined;
-                },
-            }),
-        ).trim();
-        const expose = guardCancel(
-            await clack.confirm({
-                message: 'Expose web reader to local network (LAN)?',
-                initialValue: false,
+            await prompts.text({
+                message: 'Downloads directory',
+                defaultValue: state.output,
+                placeholder: state.output,
             }),
         );
-        let pin: string | undefined;
-        if (expose) {
-            const rawPin = stripQuotes(
-                guardCancel(
-                    await clack.password({
-                        message:
-                            'Optional PIN/password to protect LAN access (leave blank for none)',
-                    }),
-                ),
-            );
-            if (rawPin) pin = rawPin;
-        }
+        const endpoint = await promptWebEndpointOptions(prompts, webDefaults);
 
-        return confirmSummaryAndStart({
-            mode: 'serve',
-            interactive: true,
-            output: outStr || state.output,
-            outputExplicit: true,
-            folderName: state.folderName,
-            formats: state.formats,
-            flat: state.flat,
-            concurrency: state.concurrency,
-            saveInfo: true,
-            port: Number.parseInt(portStr || String(DEFAULT_WEB_PORT), 10),
-            expose,
-            pin,
-        });
+        return confirmSummaryAndStart(
+            {
+                mode: 'serve',
+                interactive: true,
+                output: outStr || state.output,
+                outputExplicit: true,
+                folderName: state.folderName,
+                formats: state.formats,
+                flat: state.flat,
+                concurrency: state.concurrency,
+                saveInfo: true,
+                ...endpoint,
+            },
+            prompts,
+        );
     }
 
     if (mode === 'download_favorites') {
-        return confirmSummaryAndStart(await promptFavoritesConfig(state, savedCreds, prompts));
+        return confirmSummaryAndStart(
+            await promptFavoritesConfig(state, savedCreds, prompts),
+            prompts,
+        );
     }
 
     if (mode === 'export_favorites') {
         const hasSaved = Boolean(savedCreds.token || savedCreds.apiKey);
-
         const rawToken = stripQuotes(
-            guardCancel(
-                await clack.password({
-                    message: hasSaved
-                        ? 'nhentai access_token (leave blank to use saved/env credentials)'
-                        : 'nhentai access_token',
-                }),
-            ),
+            await prompts.password({
+                message: hasSaved
+                    ? 'nhentai access_token (leave blank to use saved/env credentials)'
+                    : 'nhentai access_token',
+            }),
         );
         const token = rawToken || savedCreds.token;
         const apiKey = rawToken ? undefined : savedCreds.apiKey;
-
         const outTxt = stripQuotes(
-            guardCancel(
-                await clack.text({
-                    message: 'Save favorites to',
-                    defaultValue: 'favorites.txt',
-                    placeholder: 'favorites.txt',
-                }),
-            ),
+            await prompts.text({
+                message: 'Save favorites to',
+                defaultValue: 'favorites.txt',
+                placeholder: 'favorites.txt',
+            }),
         );
-        return confirmSummaryAndStart({
-            mode: 'export_favorites',
-            interactive: true,
-            token,
-            apiKey,
-            exportFile: outTxt || 'favorites.txt',
-            output: state.output,
-            folderName: state.folderName,
-            formats: state.formats,
-            flat: state.flat,
-            concurrency: state.concurrency,
-            saveInfo: true,
-        });
+        return confirmSummaryAndStart(
+            {
+                mode: 'export_favorites',
+                interactive: true,
+                token,
+                apiKey,
+                exportFile: outTxt || 'favorites.txt',
+                output: state.output,
+                folderName: state.folderName,
+                formats: state.formats,
+                flat: state.flat,
+                concurrency: state.concurrency,
+                saveInfo: true,
+            },
+            prompts,
+        );
     }
 
     let searchQuery = '';
@@ -616,11 +1162,11 @@ export async function promptInteractive(): Promise<CliConfig> {
 
     if (mode === 'download_search') {
         while (true) {
-            const rawQuery = guardCancel(
-                await clack.text({
+            const rawQuery = (
+                await prompts.text({
                     message: 'Search query (e.g. language:english tag:vanilla)',
                     placeholder: 'language:english',
-                }),
+                })
             ).trim();
             if (!rawQuery) {
                 clack.log.error('Search query cannot be empty.');
@@ -629,20 +1175,18 @@ export async function promptInteractive(): Promise<CliConfig> {
             searchQuery = rawQuery;
             break;
         }
-        searchSort = guardCancel(
-            await clack.select<SearchSort>({
-                message: 'Sort results by',
-                initialValue: 'date',
-                options: [
-                    { value: 'date', label: 'Recent (date)' },
-                    { value: 'popular', label: 'Popular (all time)' },
-                    { value: 'popular-week', label: 'Popular (this week)' },
-                    { value: 'popular-today', label: 'Popular (today)' },
-                ],
-            }),
-        );
-        const rawLimit = guardCancel(
-            await clack.text({
+        searchSort = await prompts.select<SearchSort>({
+            message: 'Sort results by',
+            initialValue: 'date',
+            options: [
+                { value: 'date', label: 'Recent (date)' },
+                { value: 'popular', label: 'Popular (all time)' },
+                { value: 'popular-week', label: 'Popular (this week)' },
+                { value: 'popular-today', label: 'Popular (today)' },
+            ],
+        });
+        const rawLimit = (
+            await prompts.text({
                 message: 'Max galleries to download (blank for all)',
                 placeholder: '25',
                 validate: (val) => {
@@ -654,7 +1198,7 @@ export async function promptInteractive(): Promise<CliConfig> {
                     }
                     return undefined;
                 },
-            }),
+            })
         ).trim();
         if (rawLimit) {
             searchLimit = Number.parseInt(rawLimit, 10);
@@ -662,13 +1206,11 @@ export async function promptInteractive(): Promise<CliConfig> {
     } else {
         while (true) {
             const raw = stripQuotes(
-                guardCancel(
-                    await clack.text({
-                        message: 'Codes file or comma-separated codes/URLs',
-                        defaultValue: state.input || undefined,
-                        placeholder: state.input || 'codes.txt or 177013, 228922',
-                    }),
-                ),
+                await prompts.text({
+                    message: 'Codes file or comma-separated codes/URLs',
+                    defaultValue: state.input || undefined,
+                    placeholder: state.input || 'codes.txt or 177013, 228922',
+                }),
             );
             if (!raw) {
                 clack.log.error('Input cannot be empty.');
@@ -688,105 +1230,39 @@ export async function promptInteractive(): Promise<CliConfig> {
         }
     }
 
-    const outStr = stripQuotes(
-        guardCancel(
-            await clack.text({
-                message: 'Output directory',
-                defaultValue: state.output,
-                placeholder: state.output,
-            }),
-        ),
-    );
-    const folderName = guardCancel(
-        await clack.select<FolderNamingScheme>({
-            message: 'Folder naming strategy',
-            initialValue: state.folderName,
-            options: [
-                { value: 'both', label: 'both', hint: '[code] title' },
-                { value: 'title', label: 'title', hint: 'sanitized title only' },
-                { value: 'code', label: 'code', hint: 'numeric ID only' },
-            ],
-        }),
-    );
-    const formats = guardCancel(
-        await clack.multiselect<OutputFormat>({
-            message: 'Output formats (Space to toggle, Enter to confirm)',
-            initialValues: state.formats,
-            required: true,
-            options: [
-                { value: 'image', label: 'image', hint: 'folder of page images' },
-                { value: 'pdf', label: 'pdf', hint: 'single PDF per gallery' },
-                { value: 'cbz', label: 'cbz', hint: 'comic archive (.cbz)' },
-            ],
-        }),
-    );
-    await promptPdfSetupIfNeeded(formats);
-
-    const flat =
-        formats.includes('pdf') || formats.includes('cbz')
-            ? guardCancel(
-                  await clack.confirm({
-                      message: 'Flat archive output (no subfolders)?',
-                      initialValue: state.flat,
-                  }),
-              )
-            : false;
-
-    const concStr = guardCancel(
-        await clack.text({
-            message: 'Concurrent page downloads',
-            defaultValue: String(state.concurrency),
-            placeholder: String(state.concurrency),
-            validate: (val) => {
-                const trimmed = (val ?? '').trim();
-                const n = Number(trimmed || state.concurrency);
-                if (!Number.isInteger(n) || n <= 0) {
-                    return 'Enter a positive integer';
-                }
-                return undefined;
-            },
-        }),
-    ).trim();
-
+    const target = await promptDownloadTargetOptions(state, prompts);
     const web = await promptWebReaderOptions(prompts, 'Launch local web reader while downloading?');
 
-    if (mode === 'download_search') {
-        return confirmSummaryAndStart({
-            mode: 'download_search',
-            interactive: true,
-            searchQuery,
-            searchSort,
-            searchLimit,
-            output: outStr || state.output,
-            folderName,
-            formats,
-            flat,
-            concurrency: Number.parseInt(concStr || String(state.concurrency), 10),
-            saveInfo: true,
-            token: savedCreds.token,
-            apiKey: savedCreds.apiKey,
-            serve: web.serve,
-            port: web.port,
-            expose: web.expose,
-            pin: web.pin,
-        });
-    }
+    const baseConfig: CliConfig =
+        mode === 'download_search'
+            ? {
+                  mode: 'download_search',
+                  interactive: true,
+                  searchQuery,
+                  searchSort,
+                  searchLimit,
+                  ...target,
+                  saveInfo: true,
+                  token: savedCreds.token,
+                  apiKey: savedCreds.apiKey,
+                  serve: web.serve,
+                  port: web.port,
+                  expose: web.expose,
+                  pin: web.pin,
+              }
+            : {
+                  mode: 'download_file',
+                  interactive: true,
+                  input: codesInput,
+                  ...target,
+                  saveInfo: true,
+                  token: savedCreds.token,
+                  apiKey: savedCreds.apiKey,
+                  serve: web.serve,
+                  port: web.port,
+                  expose: web.expose,
+                  pin: web.pin,
+              };
 
-    return confirmSummaryAndStart({
-        mode: 'download_file',
-        interactive: true,
-        input: codesInput,
-        output: outStr || state.output,
-        folderName,
-        formats,
-        flat,
-        concurrency: Number.parseInt(concStr || String(state.concurrency), 10),
-        saveInfo: true,
-        token: savedCreds.token,
-        apiKey: savedCreds.apiKey,
-        serve: web.serve,
-        port: web.port,
-        expose: web.expose,
-        pin: web.pin,
-    });
+    return confirmSummaryAndStart(baseConfig, prompts);
 }

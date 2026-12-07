@@ -273,3 +273,191 @@ export function printBatchSummary(params: {
         printWarning(`Failed codes saved to ${chalk.bold(failedFile)}`);
     }
 }
+
+export interface ProgressSink {
+    start(): void;
+    stop(): void;
+    setBatchProgress(done: number, total: number): void;
+    setGalleryProgress(label: string, done: number, total: number, speed: string): void;
+    clearGalleryProgress(): void;
+    logLine(line: string): void;
+}
+
+const MAX_BUFFERED_LOGS = 200;
+
+export class AttachableProgress implements ProgressSink {
+    public attached = true;
+    public readonly bufferedLogs: string[] = [];
+    private started = false;
+    private lastBatchDone = 0;
+    private lastBatchTotal = 0;
+    private lastGallery: { label: string; done: number; total: number; speed: string } | null =
+        null;
+
+    constructor(private readonly inner: ProgressSink) {}
+
+    start(): void {
+        this.started = true;
+        if (this.attached) {
+            this.inner.start();
+        }
+    }
+
+    stop(): void {
+        this.started = false;
+        this.inner.stop();
+    }
+
+    detach(): void {
+        if (!this.attached) return;
+        this.attached = false;
+        this.inner.stop();
+    }
+
+    attach(replayCount = 10): void {
+        if (this.attached) return;
+        this.attached = true;
+        if (this.started) {
+            this.inner.start();
+        }
+        if (replayCount > 0 && this.bufferedLogs.length > 0) {
+            const recent = this.bufferedLogs.slice(-replayCount);
+            for (const line of recent) {
+                this.inner.logLine(line);
+            }
+        }
+        if (this.lastBatchTotal > 0) {
+            this.inner.setBatchProgress(this.lastBatchDone, this.lastBatchTotal);
+        }
+        if (this.lastGallery) {
+            const { label, done, total, speed } = this.lastGallery;
+            this.inner.setGalleryProgress(label, done, total, speed);
+        }
+    }
+
+    setBatchProgress(done: number, total: number): void {
+        this.lastBatchDone = done;
+        this.lastBatchTotal = total;
+        if (this.attached) {
+            this.inner.setBatchProgress(done, total);
+        }
+    }
+
+    setGalleryProgress(label: string, done: number, total: number, speed: string): void {
+        this.lastGallery = { label, done, total, speed };
+        if (this.attached) {
+            this.inner.setGalleryProgress(label, done, total, speed);
+        }
+    }
+
+    clearGalleryProgress(): void {
+        this.lastGallery = null;
+        if (this.attached) {
+            this.inner.clearGalleryProgress();
+        }
+    }
+
+    logLine(line: string): void {
+        this.bufferedLogs.push(line);
+        if (this.bufferedLogs.length > MAX_BUFFERED_LOGS) {
+            this.bufferedLogs.shift();
+        }
+        if (this.attached) {
+            this.inner.logLine(line);
+        }
+    }
+}
+
+export interface KeypressEvent {
+    name?: string;
+    ctrl?: boolean;
+    meta?: boolean;
+    shift?: boolean;
+    sequence?: string;
+}
+
+export interface KeypressInputStream extends NodeJS.ReadableStream {
+    isTTY?: boolean;
+    isRaw?: boolean;
+    setRawMode?: (mode: boolean) => void;
+}
+
+export class TerminalKeyListener {
+    private active = false;
+    private prevRawMode = false;
+    private escapeTimer: ReturnType<typeof setTimeout> | null = null;
+    private readonly handler: (chunk: Buffer | string) => void;
+
+    constructor(
+        private readonly onKey: (key: KeypressEvent) => void,
+        private readonly stdin: KeypressInputStream = process.stdin,
+        private readonly escapeTimeoutMs = 50,
+    ) {
+        this.handler = (chunk: Buffer | string) => {
+            if (!this.active) return;
+            const str = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+            if (!str) return;
+
+            if (this.escapeTimer) {
+                clearTimeout(this.escapeTimer);
+                this.escapeTimer = null;
+                // A multi-byte escape sequence (e.g. arrow key \x1b[A) arrived; ignore the sequence.
+                return;
+            }
+
+            if (str === '\x1b') {
+                this.escapeTimer = setTimeout(() => {
+                    this.escapeTimer = null;
+                    if (this.active) {
+                        this.onKey({ name: 'escape', sequence: '\x1b' });
+                    }
+                }, this.escapeTimeoutMs);
+                return;
+            }
+
+            // If chunk starts with \x1b followed by other chars, it's an ANSI escape sequence (e.g. arrows)
+            if (str.startsWith('\x1b') && str.length > 1) {
+                return;
+            }
+
+            for (const ch of str) {
+                if (!this.active) break;
+                if (ch === '\x03') {
+                    this.onKey({ ctrl: true, name: 'c', sequence: '\x03' });
+                } else {
+                    const lower = ch.toLowerCase();
+                    if (lower === 'm' || lower === 'w' || lower === 'q') {
+                        this.onKey({ name: lower, sequence: ch });
+                    }
+                }
+            }
+        };
+    }
+
+    start(): void {
+        if (this.active) return;
+        this.active = true;
+        if (this.stdin.isTTY && typeof this.stdin.setRawMode === 'function') {
+            this.prevRawMode = Boolean(this.stdin.isRaw);
+            this.stdin.setRawMode(true);
+        }
+        this.stdin.resume?.();
+        this.stdin.on('data', this.handler);
+    }
+
+    stop(): void {
+        if (!this.active) return;
+        this.active = false;
+        if (this.escapeTimer) {
+            clearTimeout(this.escapeTimer);
+            this.escapeTimer = null;
+        }
+        this.stdin.removeListener('data', this.handler);
+        if (this.stdin.isTTY && typeof this.stdin.setRawMode === 'function') {
+            this.stdin.setRawMode(this.prevRawMode);
+        }
+        if (this.stdin === process.stdin) {
+            this.stdin.pause?.();
+        }
+    }
+}

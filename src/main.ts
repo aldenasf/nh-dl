@@ -4,13 +4,15 @@ import chalk from 'chalk';
 import { exportFavoritesToFile, NHentaiClient } from './api.js';
 import { getArgs, parseCodesSources } from './cli.js';
 import { downloadGallery } from './downloader.js';
-import { promptSetupInteractive } from './interactive.js';
+import { BackToMenuError, promptSetupInteractive, runInteractiveSession } from './interactive.js';
 import { DEFAULT_WASM_PDF_WARNING, isFastPdfAvailable, setupFastPdf } from './pdf.js';
 import { getUserConfigPath, saveState, saveUserConfig } from './state.js';
 import { scanCompletedIds } from './storage.js';
 import type { CliConfig } from './types.js';
 import {
+    AttachableProgress,
     BatchLogBuffer,
+    type ProgressSink,
     printBanner,
     printBatchSummary,
     printError,
@@ -32,16 +34,43 @@ async function warnIfWasmPdf(config: CliConfig): Promise<void> {
     }
 }
 
+export interface DownloadRuntimeOptions {
+    progress?: ProgressSink;
+    signal?: AbortSignal;
+    getWebServer?: () => RunningWebServer | null;
+    manageWebServer?: boolean;
+    manageSigInt?: boolean;
+    suppressSummary?: boolean;
+    onProgressUpdate?: (stats: {
+        done: number;
+        total: number;
+        succeeded: number;
+        skipped: number;
+        failed: number[];
+    }) => void;
+}
+
 export async function downloadCodesList(
     codes: number[],
     config: CliConfig,
     precomputedCompleted?: Set<number>,
-): Promise<void> {
+    runtimeOpts: DownloadRuntimeOptions = {},
+): Promise<{
+    total: number;
+    succeeded: number;
+    skipped: number;
+    failed: number[];
+    interrupted: boolean;
+    failedFile?: string;
+}> {
     await warnIfWasmPdf(config);
 
-    let runningWeb: RunningWebServer | null = null;
-    if (config.serve) {
-        runningWeb = await startWebServer({
+    const manageWebServer = runtimeOpts.manageWebServer ?? true;
+    const manageSigInt = runtimeOpts.manageSigInt ?? true;
+
+    let ownedWeb: RunningWebServer | null = null;
+    if (manageWebServer && config.serve) {
+        ownedWeb = await startWebServer({
             outputDir: config.output,
             port: config.port,
             host: config.host,
@@ -50,6 +79,8 @@ export async function downloadCodesList(
             useSavedLibraryDir: false,
         });
     }
+    const resolveWebServer = (): RunningWebServer | null =>
+        runtimeOpts.getWebServer ? runtimeOpts.getWebServer() : ownedWeb;
 
     const total = codes.length;
     const outputDir = config.output;
@@ -57,35 +88,38 @@ export async function downloadCodesList(
     const flat = config.flat;
     const completedIds = precomputedCompleted ?? scanCompletedIds(outputDir, outputFormats, flat);
 
-    printInfo(`Queued ${chalk.bold(String(total))} codes for download.`);
-    printInfo(`Output folder: ${chalk.dim(path.resolve(outputDir))}`);
-    printRule();
-
     const logBuffer = new BatchLogBuffer(total, outputDir);
-    const progress = new ResizeAwareProgress(logBuffer);
+    const progress: ProgressSink = runtimeOpts.progress ?? new ResizeAwareProgress(logBuffer);
     const apiClient = new NHentaiClient({ token: config.token, apiKey: config.apiKey });
+
+    if (progress instanceof AttachableProgress ? progress.attached : true) {
+        printInfo(`Queued ${chalk.bold(String(total))} codes for download.`);
+        printInfo(`Output folder: ${chalk.dim(path.resolve(outputDir))}`);
+        printRule();
+    }
 
     let succeeded = 0;
     let skipped = 0;
     const failed: number[] = [];
-    const abortController = new AbortController();
-    let interrupted = false;
+    const internalAbort = new AbortController();
+    const signal = runtimeOpts.signal ?? internalAbort.signal;
 
     const onSigInt = () => {
-        if (interrupted) {
+        if (internalAbort.signal.aborted) {
             process.exit(130);
         }
-        interrupted = true;
-        abortController.abort();
+        internalAbort.abort();
     };
-    process.on('SIGINT', onSigInt);
+    if (manageSigInt) {
+        process.on('SIGINT', onSigInt);
+    }
 
     progress.start();
     progress.setBatchProgress(0, total);
 
     try {
         for (let i = 0; i < total; i += 1) {
-            if (abortController.signal.aborted) {
+            if (signal.aborted) {
                 failed.push(codes[i]);
                 continue;
             }
@@ -104,6 +138,7 @@ export async function downloadCodesList(
                 succeeded += 1;
                 skipped += 1;
                 progress.setBatchProgress(index, total);
+                runtimeOpts.onProgressUpdate?.({ done: index, total, succeeded, skipped, failed });
                 continue;
             }
 
@@ -117,17 +152,18 @@ export async function downloadCodesList(
                 flat,
                 pdfEngine: config.pdfEngine,
                 client: apiClient,
-                progress,
-                signal: abortController.signal,
+                progress: progress as ResizeAwareProgress,
+                signal,
             });
 
             if (ok) {
                 const entry = logBuffer.add('success', index, total, code, message);
                 progress.logLine(logBuffer.formatEntry(entry));
                 succeeded += 1;
-                if (runningWeb) {
-                    runningWeb.library.rescan();
-                    runningWeb.notifyLibraryUpdated();
+                const activeWeb = resolveWebServer();
+                if (activeWeb) {
+                    activeWeb.library.rescan();
+                    activeWeb.notifyLibraryUpdated();
                 }
             } else {
                 const entry = logBuffer.add('error', index, total, code, message);
@@ -136,43 +172,53 @@ export async function downloadCodesList(
             }
 
             progress.setBatchProgress(index, total);
+            runtimeOpts.onProgressUpdate?.({ done: index, total, succeeded, skipped, failed });
         }
     } finally {
-        process.removeListener('SIGINT', onSigInt);
+        if (manageSigInt) {
+            process.removeListener('SIGINT', onSigInt);
+        }
         progress.stop();
     }
 
+    const interrupted = signal.aborted;
     let failedFile: string | undefined;
     if (failed.length > 0) {
         failedFile = 'failed_codes.txt';
         await fs.writeFile(failedFile, `${failed.join('\n')}\n`, 'utf8');
     }
 
-    if (interrupted) {
-        printWarning('Download interrupted. Cleaned up in-flight temporary files.');
-    }
+    if (!runtimeOpts.suppressSummary) {
+        if (interrupted) {
+            printWarning('Download interrupted. Cleaned up in-flight temporary files.');
+        }
 
-    printBatchSummary({
-        total,
-        succeeded,
-        skipped,
-        failed,
-        outputDir,
-        failedFile,
-    });
-
-    if (runningWeb && !interrupted) {
-        printInfo('Batch finished. Web reader is still running (Press Ctrl+C to stop).');
-        await new Promise<void>((resolve) => {
-            const shutdown = () => {
-                void runningWeb?.close().then(resolve);
-            };
-            process.once('SIGINT', shutdown);
-            process.once('SIGTERM', shutdown);
+        printBatchSummary({
+            total,
+            succeeded,
+            skipped,
+            failed,
+            outputDir,
+            failedFile,
         });
-    } else if (runningWeb) {
-        await runningWeb.close();
     }
+
+    if (manageWebServer) {
+        if (ownedWeb && !interrupted) {
+            printInfo('Batch finished. Web reader is still running (Press Ctrl+C to stop).');
+            await new Promise<void>((resolve) => {
+                const shutdown = () => {
+                    void ownedWeb?.close().then(resolve);
+                };
+                process.once('SIGINT', shutdown);
+                process.once('SIGTERM', shutdown);
+            });
+        } else if (ownedWeb) {
+            await ownedWeb.close();
+        }
+    }
+
+    return { total, succeeded, skipped, failed, interrupted, failedFile };
 }
 
 async function createAuthenticatedUser(config: CliConfig): Promise<{
@@ -296,6 +342,17 @@ async function handleDownloadSearch(config: CliConfig): Promise<void> {
     await downloadCodesList(allIds, config);
 }
 
+async function persistDownloadState(config: CliConfig, includeInput = false): Promise<void> {
+    await saveState({
+        ...(includeInput && config.input ? { input: config.input } : {}),
+        output: config.output,
+        folderName: config.folderName,
+        formats: config.formats,
+        flat: config.flat,
+        concurrency: config.concurrency,
+    });
+}
+
 export async function runApp(config: CliConfig): Promise<void> {
     if (!config.interactive) {
         printBanner();
@@ -339,25 +396,13 @@ export async function runApp(config: CliConfig): Promise<void> {
     }
 
     if (config.mode === 'download_favorites') {
-        await saveState({
-            output: config.output,
-            folderName: config.folderName,
-            formats: config.formats,
-            flat: config.flat,
-            concurrency: config.concurrency,
-        });
+        await persistDownloadState(config);
         await handleDownloadFavorites(config);
         return;
     }
 
     if (config.mode === 'download_search') {
-        await saveState({
-            output: config.output,
-            folderName: config.folderName,
-            formats: config.formats,
-            flat: config.flat,
-            concurrency: config.concurrency,
-        });
+        await persistDownloadState(config);
         await handleDownloadSearch(config);
         return;
     }
@@ -369,22 +414,163 @@ export async function runApp(config: CliConfig): Promise<void> {
         return;
     }
 
-    await saveState({
-        input: config.input,
-        output: config.output,
-        folderName: config.folderName,
-        formats: config.formats,
-        flat: config.flat,
-        concurrency: config.concurrency,
-    });
+    await persistDownloadState(config, true);
 
     await downloadCodesList(codes, config);
 }
 
+export interface DownloadJob {
+    config: CliConfig;
+    progress: AttachableProgress;
+    abortController: AbortController;
+    phase: 'fetching' | 'downloading' | 'finished';
+    done: number;
+    total: number;
+    succeeded: number;
+    skipped: number;
+    failed: number[];
+    interrupted: boolean;
+    errorMessage?: string;
+    promise: Promise<void>;
+}
+
+export function startDownloadJob(
+    config: CliConfig,
+    getWebServer: () => RunningWebServer | null,
+    onFinished?: (job: DownloadJob) => void,
+): DownloadJob {
+    const progress = new AttachableProgress(new ResizeAwareProgress());
+    const abortController = new AbortController();
+
+    const job: DownloadJob = {
+        config,
+        progress,
+        abortController,
+        phase: 'downloading',
+        done: 0,
+        total: 0,
+        succeeded: 0,
+        skipped: 0,
+        failed: [],
+        interrupted: false,
+        promise: Promise.resolve(),
+    };
+
+    const run = async () => {
+        try {
+            let codes: number[] = [];
+            let precomputedCompleted: Set<number> | undefined;
+
+            if (config.mode === 'download_favorites') {
+                job.phase = 'fetching';
+                await persistDownloadState(config);
+                const { client } = await createAuthenticatedUser(config);
+                precomputedCompleted = scanCompletedIds(config.output, config.formats, config.flat);
+                const fullSync = Boolean(config.fullSync);
+                for await (const batch of client.fetchAllFavoriteIds()) {
+                    if (abortController.signal.aborted) break;
+                    codes.push(...batch);
+                    if (
+                        !fullSync &&
+                        batch.length > 0 &&
+                        batch.every((gid) => precomputedCompleted?.has(gid))
+                    ) {
+                        break;
+                    }
+                }
+            } else if (config.mode === 'download_search') {
+                job.phase = 'fetching';
+                await persistDownloadState(config);
+                const query = (config.searchQuery ?? '').trim();
+                const client = new NHentaiClient({ token: config.token, apiKey: config.apiKey });
+                for await (const batch of client.fetchSearchIds(query, {
+                    sort: config.searchSort,
+                    limit: config.searchLimit,
+                })) {
+                    if (abortController.signal.aborted) break;
+                    codes.push(...batch);
+                }
+            } else {
+                const sources = config.inputSources ?? (config.input ? [config.input] : []);
+                codes = await parseCodesSources(sources);
+                await persistDownloadState(config, true);
+            }
+
+            if (abortController.signal.aborted) {
+                job.interrupted = true;
+                job.phase = 'finished';
+                return;
+            }
+
+            if (codes.length === 0) {
+                job.phase = 'finished';
+                return;
+            }
+
+            job.phase = 'downloading';
+            job.total = codes.length;
+            const result = await downloadCodesList(codes, config, precomputedCompleted, {
+                progress,
+                signal: abortController.signal,
+                getWebServer,
+                manageWebServer: false,
+                manageSigInt: false,
+                suppressSummary: !progress.attached,
+                onProgressUpdate: (stats) => {
+                    job.done = stats.done;
+                    job.total = stats.total;
+                    job.succeeded = stats.succeeded;
+                    job.skipped = stats.skipped;
+                    job.failed = [...stats.failed];
+                },
+            });
+
+            job.total = result.total;
+            job.succeeded = result.succeeded;
+            job.skipped = result.skipped;
+            job.failed = result.failed;
+            job.interrupted = result.interrupted;
+            job.phase = 'finished';
+        } catch (err) {
+            job.errorMessage = (err as Error).message || String(err);
+            job.phase = 'finished';
+        } finally {
+            onFinished?.(job);
+        }
+    };
+
+    job.promise = run();
+    return job;
+}
+
 export async function main(): Promise<void> {
     try {
-        const config = await getArgs();
-        await runApp(config);
+        let initialConfig: CliConfig | undefined;
+        try {
+            initialConfig = await getArgs();
+        } catch (err) {
+            if (err instanceof BackToMenuError) {
+                await runInteractiveSession({
+                    startDownloadJob,
+                    runExportFavorites: handleExportFavorites,
+                });
+                return;
+            }
+            throw err;
+        }
+
+        if (initialConfig.interactive) {
+            await runInteractiveSession(
+                {
+                    startDownloadJob,
+                    runExportFavorites: handleExportFavorites,
+                },
+                initialConfig,
+            );
+            return;
+        }
+
+        await runApp(initialConfig);
     } catch (err) {
         printError((err as Error).message || String(err));
         process.exit(1);

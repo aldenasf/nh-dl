@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, describe, it } from 'node:test';
 import type {
     ConfirmOptions,
@@ -28,7 +29,9 @@ import {
     type PromptAdapter,
     promptFavoritesConfig,
     promptWebReaderOptions,
+    runInteractiveSession,
 } from '../src/interactive.js';
+import type { DownloadJob } from '../src/main.js';
 import { buildPdfFromImages, resetPdfEngineCache, resolvePdfEngine } from '../src/pdf.js';
 import {
     loadState,
@@ -45,7 +48,14 @@ import {
     scanCompletedIds,
 } from '../src/storage.js';
 import type { CliState } from '../src/types.js';
-import { BatchLogBuffer, ResizeAwareProgress } from '../src/ui.js';
+import {
+    AttachableProgress,
+    BatchLogBuffer,
+    type KeypressEvent,
+    type ProgressSink,
+    ResizeAwareProgress,
+    TerminalKeyListener,
+} from '../src/ui.js';
 import { DEFAULT_WEB_PORT } from '../src/web/server.js';
 
 // Valid 1x1 transparent lossless WebP (26 bytes)
@@ -1444,5 +1454,331 @@ describe('Interactive summary security', () => {
         assert.ok(downloadCard.includes('9001'));
         assert.ok(!searchCard.includes('Protected'));
         assert.ok(!downloadCard.includes('Protected'));
+    });
+});
+
+describe('AttachableProgress and TerminalKeyListener', () => {
+    it('buffers logs while detached, caps at 200, and replays recent lines on attach', () => {
+        const logs: string[] = [];
+        let starts = 0;
+        let stops = 0;
+        let lastBatch: [number, number] = [0, 0];
+        let lastGallery: [string, number, number] | null = null;
+
+        const inner: ProgressSink = {
+            start: () => {
+                starts += 1;
+            },
+            stop: () => {
+                stops += 1;
+            },
+            setBatchProgress: (done, total) => {
+                lastBatch = [done, total];
+            },
+            setGalleryProgress: (label, done, total) => {
+                lastGallery = [label, done, total];
+            },
+            clearGalleryProgress: () => {
+                lastGallery = null;
+            },
+            logLine: (line) => {
+                logs.push(line);
+            },
+        };
+
+        const progress = new AttachableProgress(inner);
+        progress.start();
+        assert.equal(starts, 1);
+
+        progress.detach();
+        assert.equal(stops, 1);
+        assert.equal(progress.attached, false);
+
+        for (let i = 1; i <= 205; i += 1) {
+            progress.logLine(`line-${i}`);
+        }
+        progress.setBatchProgress(3, 10);
+        progress.setGalleryProgress('[177013] Demo', 4, 20, '1.0 MB/s');
+
+        assert.equal(logs.length, 0);
+        assert.equal(progress.bufferedLogs.length, 200);
+        assert.equal(progress.bufferedLogs[0], 'line-6');
+
+        progress.attach(3);
+        assert.equal(progress.attached, true);
+        assert.equal(starts, 2);
+        assert.deepEqual(logs, ['line-203', 'line-204', 'line-205']);
+        assert.deepEqual(lastBatch, [3, 10]);
+        assert.deepEqual(lastGallery, ['[177013] Demo', 4, 20]);
+    });
+
+    it('handles m, Escape, w, and Ctrl+C keypresses and restores raw mode', async () => {
+        const stdin = new PassThrough() as PassThrough & {
+            isTTY?: boolean;
+            isRaw?: boolean;
+            setRawMode?: (mode: boolean) => void;
+        };
+        stdin.isTTY = true;
+        stdin.isRaw = false;
+        const rawModes: boolean[] = [];
+        stdin.setRawMode = (mode) => {
+            stdin.isRaw = mode;
+            rawModes.push(mode);
+        };
+
+        const received: KeypressEvent[] = [];
+        const listener = new TerminalKeyListener((k) => received.push(k), stdin, 10);
+        listener.start();
+        assert.deepEqual(rawModes, [true]);
+
+        stdin.write('m');
+        stdin.write('w');
+        stdin.write('\x1b');
+        await new Promise((r) => setTimeout(r, 25));
+        stdin.write('\x03');
+
+        assert.equal(received[0].name, 'm');
+        assert.equal(received[1].name, 'w');
+        assert.equal(received[2].name, 'escape');
+        assert.equal(received[3].ctrl, true);
+        assert.equal(received[3].name, 'c');
+
+        listener.stop();
+        assert.deepEqual(rawModes, [true, false]);
+    });
+});
+
+describe('Interactive session menu navigation', () => {
+    it('returns to menu from serve with Esc, re-enters View Web UI status, returns with Esc again, then stops', async () => {
+        const stdin = new PassThrough();
+        let webClosed = false;
+        let webStarts = 0;
+
+        const prompts = new ScriptedPromptAdapter({
+            select: ['serve', 'view_serve', 'stop_serve', 'exit'],
+            text: ['./downloads', '17013'],
+            confirm: [false, true],
+        });
+
+        const origSelect = prompts.select.bind(prompts);
+        let selectCount = 0;
+        prompts.select = async (opts) => {
+            selectCount += 1;
+            const res = await origSelect(opts);
+            if (selectCount === 1 || selectCount === 2) {
+                setTimeout(() => stdin.write('\x1b'), 20);
+            }
+            return res;
+        };
+
+        await runInteractiveSession({
+            prompts,
+            stdin,
+            startWeb: async (opts) => {
+                webStarts += 1;
+                return {
+                    server: {} as never,
+                    library: {
+                        outputDir: opts.outputDir,
+                        entries: new Map(),
+                        rescan: () => {},
+                    } as never,
+                    notifyLibraryUpdated: () => {},
+                    close: async () => {
+                        webClosed = true;
+                    },
+                };
+            },
+            startDownloadJob: () => {
+                throw new Error('not expected');
+            },
+            runExportFavorites: async () => {},
+        });
+
+        assert.equal(webStarts, 1);
+        assert.equal(webClosed, true);
+    });
+
+    it('detaches download to menu with m, toggles Web UI with w, and re-attaches', async () => {
+        const stdin = new PassThrough();
+        let webStarts = 0;
+        let webClosed = false;
+        let finishJob!: () => void;
+
+        const prompts = new ScriptedPromptAdapter({
+            select: ['download_file', 'both', 'view_download', 'exit'],
+            text: ['177013', './downloads', '5'],
+            confirm: [false, true],
+            multiselect: [['image']],
+        });
+
+        const origSelect = prompts.select.bind(prompts);
+        let menuCount = 0;
+        prompts.select = async (opts) => {
+            if (opts.message === 'Select mode') {
+                menuCount += 1;
+            }
+            const res = await origSelect(opts);
+            if (opts.message === 'Select mode' && menuCount === 1) {
+                // While attached to download: toggle Web UI on ('w'), then return to menu ('m')
+                setTimeout(() => {
+                    stdin.write('w');
+                    setTimeout(() => stdin.write('m'), 20);
+                }, 20);
+            } else if (opts.message === 'Select mode' && menuCount === 2) {
+                // After re-attaching via view_download, finish the job
+                setTimeout(() => finishJob(), 20);
+            }
+            return res;
+        };
+
+        await runInteractiveSession({
+            prompts,
+            stdin,
+            startWeb: async (opts) => {
+                webStarts += 1;
+                return {
+                    server: {} as never,
+                    library: {
+                        outputDir: opts.outputDir,
+                        entries: new Map(),
+                        rescan: () => {},
+                    } as never,
+                    notifyLibraryUpdated: () => {},
+                    close: async () => {
+                        webClosed = true;
+                    },
+                };
+            },
+            startDownloadJob: (config, _getWeb, onFinished) => {
+                const progress = new AttachableProgress(
+                    new ResizeAwareProgress(undefined, 150, false),
+                );
+                const job: DownloadJob = {
+                    config,
+                    progress,
+                    abortController: new AbortController(),
+                    phase: 'downloading',
+                    done: 0,
+                    total: 1,
+                    succeeded: 0,
+                    skipped: 0,
+                    failed: [],
+                    interrupted: false,
+                    promise: Promise.resolve(),
+                };
+                job.promise = new Promise<void>((resolve) => {
+                    finishJob = () => {
+                        job.done = 1;
+                        job.succeeded = 1;
+                        job.phase = 'finished';
+                        onFinished?.(job);
+                        resolve();
+                    };
+                });
+                return job;
+            },
+            runExportFavorites: async () => {},
+        });
+
+        assert.equal(webStarts, 1);
+        assert.equal(webClosed, true);
+    });
+
+    it('updates View active download label live while waiting in menu', async () => {
+        const stdin = new PassThrough();
+        let finishJob!: () => void;
+        let observedUpdatedLabel = '';
+        let activeMenuValues: string[] = [];
+
+        const prompts = new ScriptedPromptAdapter({
+            select: ['download_file', 'both', 'view_download', 'exit'],
+            text: ['177013', './downloads', '5'],
+            confirm: [false, true],
+            multiselect: [['image']],
+        });
+
+        const origSelect = prompts.select.bind(prompts);
+        let menuCount = 0;
+        let activeJob: DownloadJob | null = null;
+        prompts.select = async (opts) => {
+            if (opts.message === 'Select mode') {
+                menuCount += 1;
+                if (menuCount === 2) {
+                    activeMenuValues = opts.options.map((o) => (o as { value: string }).value);
+                    const viewOpt = opts.options.find(
+                        (o) => (o as { value: string }).value === 'view_download',
+                    ) as { label?: string } | undefined;
+                    if (activeJob) {
+                        activeJob.done = 2;
+                        activeJob.total = 5;
+                    }
+                    await new Promise((r) => setTimeout(r, 300));
+                    observedUpdatedLabel = viewOpt?.label ?? '';
+                    const res = await origSelect(opts);
+                    setTimeout(() => finishJob(), 20);
+                    return res;
+                }
+            }
+            const res = await origSelect(opts);
+            if (opts.message === 'Select mode' && menuCount === 1) {
+                setTimeout(() => stdin.write('m'), 20);
+            }
+            return res;
+        };
+
+        await runInteractiveSession({
+            prompts,
+            stdin,
+            startWeb: async () => ({
+                server: {} as never,
+                library: {
+                    outputDir: './downloads',
+                    entries: new Map(),
+                    rescan: () => {},
+                } as never,
+                notifyLibraryUpdated: () => {},
+                close: async () => {},
+            }),
+            startDownloadJob: (config, _getWeb, onFinished) => {
+                const progress = new AttachableProgress(
+                    new ResizeAwareProgress(undefined, 150, false),
+                );
+                const job: DownloadJob = {
+                    config,
+                    progress,
+                    abortController: new AbortController(),
+                    phase: 'downloading',
+                    done: 0,
+                    total: 5,
+                    succeeded: 0,
+                    skipped: 0,
+                    failed: [],
+                    interrupted: false,
+                    promise: Promise.resolve(),
+                };
+                activeJob = job;
+                job.promise = new Promise<void>((resolve) => {
+                    finishJob = () => {
+                        job.done = 5;
+                        job.succeeded = 5;
+                        job.phase = 'finished';
+                        onFinished?.(job);
+                        resolve();
+                    };
+                });
+                return job;
+            },
+            runExportFavorites: async () => {},
+        });
+
+        assert.equal(observedUpdatedLabel, 'View active download [2/5]');
+        assert.ok(!activeMenuValues.includes('download_file'));
+        assert.ok(!activeMenuValues.includes('download_search'));
+        assert.ok(!activeMenuValues.includes('download_favorites'));
+        assert.ok(!activeMenuValues.includes('repeat_last'));
+        assert.ok(activeMenuValues.includes('serve'));
+        assert.ok(activeMenuValues.includes('view_download'));
+        assert.ok(activeMenuValues.includes('cancel_download'));
     });
 });
