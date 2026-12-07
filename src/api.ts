@@ -117,9 +117,19 @@ export interface FavoritesPage {
     hasNext: boolean;
 }
 
+export function createAbortError(): Error {
+    const err = new Error('The operation was aborted');
+    err.name = 'AbortError';
+    return err;
+}
+
+export function isAbortError(error: unknown): boolean {
+    return error instanceof Error && error.name === 'AbortError';
+}
+
 export type HttpGetFn = (
     url: string,
-    options?: { headers?: Record<string, string>; timeoutMs?: number },
+    options?: { headers?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal },
 ) => Promise<HttpResponseResult>;
 
 export interface NHentaiClientOptions {
@@ -131,11 +141,65 @@ export interface NHentaiClientOptions {
     maxRetries?: number;
     retryBaseDelayMs?: number;
     retryMaxDelayMs?: number;
-    sleep?: (ms: number) => Promise<void>;
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
-function defaultSleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+        return Promise.reject(createAbortError());
+    }
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(createAbortError());
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+}
+
+function sleepWithSignal(
+    ms: number,
+    sleepFn: (ms: number, signal?: AbortSignal) => Promise<void>,
+    signal?: AbortSignal,
+): Promise<void> {
+    if (signal?.aborted) {
+        return Promise.reject(createAbortError());
+    }
+    if (ms <= 0) {
+        return Promise.resolve();
+    }
+    if (!signal) {
+        return sleepFn(ms);
+    }
+
+    return new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            reject(createAbortError());
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+
+        void sleepFn(ms, signal).then(
+            () => {
+                if (settled) return;
+                settled = true;
+                signal.removeEventListener('abort', onAbort);
+                resolve();
+            },
+            (err) => {
+                if (settled) return;
+                settled = true;
+                signal.removeEventListener('abort', onAbort);
+                reject(err);
+            },
+        );
+    });
 }
 
 export function calculateBackoffMs(
@@ -196,6 +260,7 @@ function getErrorCode(error: unknown): string | undefined {
 }
 
 export function isRetryableNetworkError(error: unknown): boolean {
+    if (isAbortError(error)) return false;
     if (!(error instanceof Error)) return false;
     const message = error.message.toLowerCase();
     if (message.includes('timed out') || message.includes('timeout')) {
@@ -223,7 +288,7 @@ export class NHentaiClient {
     private readonly maxRetries: number;
     private readonly retryBaseDelayMs: number;
     private readonly retryMaxDelayMs: number;
-    private readonly sleep: (ms: number) => Promise<void>;
+    private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 
     constructor(options: NHentaiClientOptions = {}) {
         this.baseUrl = options.baseUrl ?? BASE_URL;
@@ -247,8 +312,11 @@ export class NHentaiClient {
             this.authHeader = `User ${rawToken}`;
         }
     }
+    private async requestJson<T>(endpoint: string, signal?: AbortSignal): Promise<T> {
+        if (signal?.aborted) {
+            throw createAbortError();
+        }
 
-    private async requestJson<T>(endpoint: string): Promise<T> {
         const headers: Record<string, string> = {
             'User-Agent': 'nh-dl.js/1.0 (+https://www.npmjs.com/package/nh-dl)',
             Accept: 'application/json',
@@ -262,11 +330,16 @@ export class NHentaiClient {
         let lastError: unknown;
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            if (signal?.aborted) {
+                throw createAbortError();
+            }
+
             const isLastAttempt = attempt === maxAttempts - 1;
             try {
                 const res = await this.httpGet(url, {
                     headers,
                     timeoutMs: 30000,
+                    signal,
                 });
 
                 if (res.status === 401 || res.status === 403) {
@@ -300,20 +373,18 @@ export class NHentaiClient {
                     retryAfterMs !== null
                         ? Math.min(retryAfterMs, this.retryMaxDelayMs)
                         : calculateBackoffMs(attempt, this.retryBaseDelayMs, this.retryMaxDelayMs);
-                if (delayMs > 0) {
-                    await this.sleep(delayMs);
-                }
+                await sleepWithSignal(delayMs, this.sleep, signal);
             } catch (error) {
+                if (isAbortError(error) || signal?.aborted) {
+                    throw isAbortError(error) ? error : createAbortError();
+                }
                 if (error instanceof UnauthorizedError || error instanceof NotFoundError) {
                     throw error;
                 }
                 if (error instanceof NHentaiApiError) {
-                    // Invalid JSON (2xx parse failure) or non-retryable/retry-exhausted HTTP status.
-                    // Retryable status errors are handled above and do not reach this catch.
                     throw error;
                 }
 
-                // Network/timeout errors from the transport layer.
                 lastError = error;
                 if (!isRetryableNetworkError(error) || isLastAttempt) {
                     throw error;
@@ -324,9 +395,7 @@ export class NHentaiClient {
                     this.retryBaseDelayMs,
                     this.retryMaxDelayMs,
                 );
-                if (delayMs > 0) {
-                    await this.sleep(delayMs);
-                }
+                await sleepWithSignal(delayMs, this.sleep, signal);
             }
         }
 
@@ -335,23 +404,33 @@ export class NHentaiClient {
             : new NHentaiApiError('nhentai API request failed after retries', 0);
     }
 
-    async getGallery(galleryId: number | string): Promise<NormalizedGallery> {
+    async getGallery(
+        galleryId: number | string,
+        options: { signal?: AbortSignal } = {},
+    ): Promise<NormalizedGallery> {
         const raw = await this.requestJson<Record<string, unknown>>(
             `/galleries/${encodeURIComponent(String(galleryId))}`,
+            options.signal,
         );
         return normalizeGalleryPayload(raw);
     }
 
-    async getMe(): Promise<UserProfile> {
-        const raw = await this.requestJson<Record<string, unknown>>('/user');
+    async getMe(options: { signal?: AbortSignal } = {}): Promise<UserProfile> {
+        const raw = await this.requestJson<Record<string, unknown>>('/user', options.signal);
         return {
             id: Number(raw.id ?? 0),
             username: String(raw.username ?? 'user'),
         };
     }
 
-    async getFavoritesPage(page = 1): Promise<FavoritesPage> {
-        const raw = await this.requestJson<Record<string, unknown>>(`/favorites?page=${page}`);
+    async getFavoritesPage(
+        page = 1,
+        options: { signal?: AbortSignal } = {},
+    ): Promise<FavoritesPage> {
+        const raw = await this.requestJson<Record<string, unknown>>(
+            `/favorites?page=${page}`,
+            options.signal,
+        );
         const list = (raw.result ?? raw.data ?? raw.items ?? []) as Array<Record<string, unknown>>;
         const ids = Array.isArray(list)
             ? list.map((item) => Number(item.id)).filter((id) => Number.isInteger(id) && id > 0)
@@ -388,13 +467,16 @@ export class NHentaiClient {
     }
 
     async *fetchAllFavoriteIds(
-        options: { maxPages?: number; delayMs?: number } = {},
+        options: { maxPages?: number; delayMs?: number; signal?: AbortSignal } = {},
     ): AsyncGenerator<number[]> {
-        const { maxPages, delayMs = 1000 } = options;
+        const { maxPages, delayMs = 1000, signal } = options;
         let page = 1;
 
         while (true) {
-            const res = await this.getFavoritesPage(page);
+            if (signal?.aborted) {
+                throw createAbortError();
+            }
+            const res = await this.getFavoritesPage(page, { signal });
             if (res.ids.length === 0) break;
 
             yield res.ids;
@@ -403,15 +485,13 @@ export class NHentaiClient {
             if (maxPages && page >= maxPages) break;
 
             page += 1;
-            if (delayMs > 0) {
-                await new Promise((r) => setTimeout(r, delayMs));
-            }
+            await sleepWithSignal(delayMs, this.sleep, signal);
         }
     }
 
     async searchGalleriesPage(
         query: string,
-        options: { sort?: SearchSort; page?: number } = {},
+        options: { sort?: SearchSort; page?: number; signal?: AbortSignal } = {},
     ): Promise<FavoritesPage> {
         const trimmed = query.trim();
         if (!trimmed) {
@@ -426,7 +506,10 @@ export class NHentaiClient {
         }
 
         const page = options.page ?? 1;
-        const raw = await this.requestJson<Record<string, unknown>>(`/search?${params.toString()}`);
+        const raw = await this.requestJson<Record<string, unknown>>(
+            `/search?${params.toString()}`,
+            options.signal,
+        );
         const list = (raw.result ?? raw.data ?? raw.items ?? []) as Array<Record<string, unknown>>;
         const ids = Array.isArray(list)
             ? list.map((item) => Number(item.id)).filter((id) => Number.isInteger(id) && id > 0)
@@ -450,14 +533,17 @@ export class NHentaiClient {
 
     async *fetchSearchIds(
         query: string,
-        options: { sort?: SearchSort; limit?: number; delayMs?: number } = {},
+        options: { sort?: SearchSort; limit?: number; delayMs?: number; signal?: AbortSignal } = {},
     ): AsyncGenerator<number[]> {
-        const { sort, limit, delayMs = 1000 } = options;
+        const { sort, limit, delayMs = 1000, signal } = options;
         let page = 1;
         let collected = 0;
 
         while (true) {
-            const res = await this.searchGalleriesPage(query, { sort, page });
+            if (signal?.aborted) {
+                throw createAbortError();
+            }
+            const res = await this.searchGalleriesPage(query, { sort, page, signal });
             if (res.ids.length === 0) break;
 
             const slice =
@@ -473,9 +559,7 @@ export class NHentaiClient {
             if (!res.hasNext) break;
 
             page += 1;
-            if (delayMs > 0) {
-                await new Promise((r) => setTimeout(r, delayMs));
-            }
+            await sleepWithSignal(delayMs, this.sleep, signal);
         }
     }
 }

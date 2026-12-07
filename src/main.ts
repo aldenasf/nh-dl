@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import chalk from 'chalk';
-import { exportFavoritesToFile, NHentaiClient } from './api.js';
+import { exportFavoritesToFile, isAbortError, NHentaiClient } from './api.js';
 import { getArgs, parseCodesSources } from './cli.js';
 import { downloadGallery } from './downloader.js';
 import { BackToMenuError, promptSetupInteractive, runInteractiveSession } from './interactive.js';
@@ -226,7 +226,10 @@ export async function downloadCodesList(
     return { total, succeeded, skipped, failed, interrupted, failedFile };
 }
 
-async function createAuthenticatedUser(config: CliConfig): Promise<{
+async function createAuthenticatedUser(
+    config: CliConfig,
+    signal?: AbortSignal,
+): Promise<{
     client: NHentaiClient;
     username: string;
     id: number;
@@ -239,7 +242,7 @@ async function createAuthenticatedUser(config: CliConfig): Promise<{
     const spinner = new SpinnerStatus('Connecting to nhentai...');
     try {
         const client = new NHentaiClient({ token: config.token, apiKey: config.apiKey });
-        const me = await client.getMe();
+        const me = await client.getMe({ signal });
         spinner.stop();
         printInfo(
             `Authenticated as ${chalk.bold.green(me.username)} ${chalk.dim(`(ID: ${me.id})`)}`,
@@ -469,10 +472,12 @@ export function startDownloadJob(
             if (config.mode === 'download_favorites') {
                 job.phase = 'fetching';
                 await persistDownloadState(config);
-                const { client } = await createAuthenticatedUser(config);
+                const { client } = await createAuthenticatedUser(config, abortController.signal);
                 precomputedCompleted = scanCompletedIds(config.output, config.formats, config.flat);
                 const fullSync = Boolean(config.fullSync);
-                for await (const batch of client.fetchAllFavoriteIds()) {
+                for await (const batch of client.fetchAllFavoriteIds({
+                    signal: abortController.signal,
+                })) {
                     if (abortController.signal.aborted) break;
                     codes.push(...batch);
                     if (
@@ -491,6 +496,7 @@ export function startDownloadJob(
                 for await (const batch of client.fetchSearchIds(query, {
                     sort: config.searchSort,
                     limit: config.searchLimit,
+                    signal: abortController.signal,
                 })) {
                     if (abortController.signal.aborted) break;
                     codes.push(...batch);
@@ -537,7 +543,11 @@ export function startDownloadJob(
             job.interrupted = result.interrupted;
             job.phase = 'finished';
         } catch (err) {
-            job.errorMessage = (err as Error).message || String(err);
+            if (abortController.signal.aborted || isAbortError(err)) {
+                job.interrupted = true;
+            } else {
+                job.errorMessage = (err as Error).message || String(err);
+            }
             job.phase = 'finished';
         } finally {
             onFinished?.(job);

@@ -130,14 +130,55 @@ export interface RequestOptions {
 
 const defaultLookup = createDohLookup();
 
+function createAbortError(): Error {
+    const err = new Error('The operation was aborted');
+    err.name = 'AbortError';
+    return err;
+}
+
 export function httpsGetBuffer(
     url: string,
     options: RequestOptions = {},
 ): Promise<HttpResponseResult> {
-    const { headers = {}, timeoutMs = 30000, lookup = defaultLookup, maxRedirects = 3 } = options;
+    const {
+        headers = {},
+        timeoutMs = 30000,
+        lookup = defaultLookup,
+        maxRedirects = 3,
+        signal,
+    } = options;
+
+    if (signal?.aborted) {
+        return Promise.reject(createAbortError());
+    }
 
     return new Promise((resolve, reject) => {
-        const req = https.get(
+        let settled = false;
+        let req: http.ClientRequest | null = null;
+
+        const finishResolve = (res: HttpResponseResult) => {
+            if (settled) return;
+            settled = true;
+            signal?.removeEventListener('abort', onAbort);
+            resolve(res);
+        };
+
+        const finishReject = (err: unknown) => {
+            if (settled) return;
+            settled = true;
+            signal?.removeEventListener('abort', onAbort);
+            reject(err);
+        };
+
+        const onAbort = () => {
+            const abortErr = createAbortError();
+            req?.destroy(abortErr);
+            finishReject(abortErr);
+        };
+
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        req = https.get(
             url,
             {
                 headers,
@@ -153,27 +194,27 @@ export function httpsGetBuffer(
                     void httpsGetBuffer(nextUrl, {
                         ...options,
                         maxRedirects: maxRedirects - 1,
-                    }).then(resolve, reject);
+                    }).then(finishResolve, finishReject);
                     return;
                 }
 
                 const chunks: Buffer[] = [];
                 res.on('data', (chunk: Buffer) => chunks.push(chunk));
                 res.on('end', () => {
-                    resolve({
+                    finishResolve({
                         status,
                         headers: res.headers,
                         body: Buffer.concat(chunks),
                     });
                 });
-                res.on('error', reject);
+                res.on('error', finishReject);
             },
         );
 
         req.on('timeout', () => {
-            req.destroy(new Error(`Request timed out after ${timeoutMs}ms: ${url}`));
+            req?.destroy(new Error(`Request timed out after ${timeoutMs}ms: ${url}`));
         });
-        req.on('error', reject);
+        req.on('error', finishReject);
     });
 }
 

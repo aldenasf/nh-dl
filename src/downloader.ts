@@ -2,7 +2,7 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import chalk from 'chalk';
-import { type NHentaiClient, NotFoundError } from './api.js';
+import { isAbortError, type NHentaiClient, NotFoundError } from './api.js';
 import { buildCbzFromImages } from './cbz.js';
 import { httpsDownloadToFile } from './dns.js';
 import { buildPdfFromImages } from './pdf.js';
@@ -431,8 +431,11 @@ export async function downloadGallery(
 
     let gallery: NormalizedGallery;
     try {
-        gallery = await client.getGallery(galleryId);
+        gallery = await client.getGallery(galleryId, { signal });
     } catch (err) {
+        if (isAbortError(err) || signal?.aborted) {
+            return { ok: false, message: 'Aborted by user' };
+        }
         if (err instanceof NotFoundError) {
             return { ok: false, message: `Gallery ${galleryId} not found (404)` };
         }

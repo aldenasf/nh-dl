@@ -15,6 +15,7 @@ import { encode as encodePng } from 'fast-png';
 import { unzipSync } from 'fflate';
 import {
     calculateBackoffMs,
+    isAbortError,
     NHentaiClient,
     NotFoundError,
     parseRetryAfterMs,
@@ -790,6 +791,27 @@ describe('NHentaiClient API retry behavior', () => {
 
         const capped = calculateBackoffMs(10, 1000, 15000, () => 1);
         assert.equal(capped, 15000);
+    });
+
+    it('aborts retry backoff and pagination immediately when AbortSignal fires', async () => {
+        const ac = new AbortController();
+        let calls = 0;
+        const client = new NHentaiClient({
+            maxRetries: 3,
+            retryBaseDelayMs: 5000,
+            retryMaxDelayMs: 10000,
+            httpGet: async (_url, opts) => {
+                calls += 1;
+                assert.equal(opts?.signal, ac.signal);
+                setTimeout(() => ac.abort(), 10);
+                return { status: 429, headers: {}, body: Buffer.from('rate limited') };
+            },
+        });
+
+        const started = Date.now();
+        await assert.rejects(() => client.getGallery(1, { signal: ac.signal }), isAbortError);
+        assert.equal(calls, 1);
+        assert.ok(Date.now() - started < 500);
     });
 });
 
