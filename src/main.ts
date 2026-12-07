@@ -229,6 +229,7 @@ export async function downloadCodesList(
 async function createAuthenticatedUser(
     config: CliConfig,
     signal?: AbortSignal,
+    progress?: AttachableProgress,
 ): Promise<{
     client: NHentaiClient;
     username: string;
@@ -239,18 +240,26 @@ async function createAuthenticatedUser(
             'Missing credentials. Provide via --token, --api-key, or .env (NHENTAI_TOKEN / NHENTAI_API_KEY).',
         );
     }
-    const spinner = new SpinnerStatus('Connecting to nhentai...');
+    const spinner = new SpinnerStatus('Connecting to nhentai...', {
+        isAttached: progress ? () => progress.attached : undefined,
+    });
+    progress?.setActiveSpinner(spinner);
     try {
         const client = new NHentaiClient({ token: config.token, apiKey: config.apiKey });
         const me = await client.getMe({ signal });
         spinner.stop();
-        printInfo(
-            `Authenticated as ${chalk.bold.green(me.username)} ${chalk.dim(`(ID: ${me.id})`)}`,
-        );
+        const authLine = `${chalk.cyan('›')} Authenticated as ${chalk.bold.green(me.username)} ${chalk.dim(`(ID: ${me.id})`)}`;
+        if (progress) {
+            progress.logLine(authLine);
+        } else {
+            console.log(authLine);
+        }
         return { client, username: me.username, id: me.id };
     } catch (err) {
         spinner.stop();
         throw err;
+    } finally {
+        progress?.setActiveSpinner(null);
     }
 }
 
@@ -472,34 +481,66 @@ export function startDownloadJob(
             if (config.mode === 'download_favorites') {
                 job.phase = 'fetching';
                 await persistDownloadState(config);
-                const { client } = await createAuthenticatedUser(config, abortController.signal);
+                const { client } = await createAuthenticatedUser(
+                    config,
+                    abortController.signal,
+                    progress,
+                );
                 precomputedCompleted = scanCompletedIds(config.output, config.formats, config.flat);
                 const fullSync = Boolean(config.fullSync);
-                for await (const batch of client.fetchAllFavoriteIds({
-                    signal: abortController.signal,
-                })) {
-                    if (abortController.signal.aborted) break;
-                    codes.push(...batch);
-                    if (
-                        !fullSync &&
-                        batch.length > 0 &&
-                        batch.every((gid) => precomputedCompleted?.has(gid))
-                    ) {
-                        break;
+                const spinner = new SpinnerStatus('Fetching favorite galleries...', {
+                    isAttached: () => progress.attached,
+                });
+                progress.setActiveSpinner(spinner);
+                try {
+                    let pageNum = 0;
+                    for await (const batch of client.fetchAllFavoriteIds({
+                        signal: abortController.signal,
+                    })) {
+                        if (abortController.signal.aborted) break;
+                        pageNum += 1;
+                        codes.push(...batch);
+                        spinner.update(
+                            `Fetching favorites... Page ${pageNum} (${codes.length} total)`,
+                        );
+                        if (
+                            !fullSync &&
+                            batch.length > 0 &&
+                            batch.every((gid) => precomputedCompleted?.has(gid))
+                        ) {
+                            break;
+                        }
                     }
+                } finally {
+                    spinner.stop();
+                    progress.setActiveSpinner(null);
                 }
             } else if (config.mode === 'download_search') {
                 job.phase = 'fetching';
                 await persistDownloadState(config);
                 const query = (config.searchQuery ?? '').trim();
                 const client = new NHentaiClient({ token: config.token, apiKey: config.apiKey });
-                for await (const batch of client.fetchSearchIds(query, {
-                    sort: config.searchSort,
-                    limit: config.searchLimit,
-                    signal: abortController.signal,
-                })) {
-                    if (abortController.signal.aborted) break;
-                    codes.push(...batch);
+                const spinner = new SpinnerStatus(`Searching "${query}"...`, {
+                    isAttached: () => progress.attached,
+                });
+                progress.setActiveSpinner(spinner);
+                try {
+                    let pageNum = 0;
+                    for await (const batch of client.fetchSearchIds(query, {
+                        sort: config.searchSort,
+                        limit: config.searchLimit,
+                        signal: abortController.signal,
+                    })) {
+                        if (abortController.signal.aborted) break;
+                        pageNum += 1;
+                        codes.push(...batch);
+                        spinner.update(
+                            `Searching "${query}"... Page ${pageNum} (${codes.length} found)`,
+                        );
+                    }
+                } finally {
+                    spinner.stop();
+                    progress.setActiveSpinner(null);
                 }
             } else {
                 const sources = config.inputSources ?? (config.input ? [config.input] : []);

@@ -20,7 +20,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - In `extractFirstPdfImage()`, raw zlib-compressed `FlateDecode` XObject streams are served as `image/png` without a PNG header/`IHDR` chunk and fail to render in browsers. Decode and encode them via `fast-png` using `/Width`, `/Height`, and `/ColorSpace`, or return `null` so the UI falls back to the placeholder cleanly.
 - [x] **Wire `AbortSignal` into API requests and retry backoffs (`src/dns.ts`, `src/api.ts`)**
   - Honor `options.signal` in `httpsGetBuffer()` and `NHentaiClient` (including retry `sleep()` delays and paginated `search`/`favorites` fetches) so `Ctrl+C` and menu cancellations abort immediately.
-- [ ] **Suppress `SpinnerStatus` output when backgrounded (`src/ui.ts`, `src/main.ts`)**
+- [x] **Suppress `SpinnerStatus` output when backgrounded (`src/ui.ts`, `src/main.ts`)**
   - Gate `SpinnerStatus` stdout writes on attachment state so `createAuthenticatedUser()` does not corrupt `@clack/prompts` if `download_favorites` is detached during authentication.
 
 ## Security & LAN Exposure

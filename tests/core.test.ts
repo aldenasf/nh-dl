@@ -55,6 +55,7 @@ import {
     type KeypressEvent,
     type ProgressSink,
     ResizeAwareProgress,
+    SpinnerStatus,
     TerminalKeyListener,
 } from '../src/ui.js';
 import { DEFAULT_WEB_PORT } from '../src/web/server.js';
@@ -1620,6 +1621,60 @@ describe('AttachableProgress and TerminalKeyListener', () => {
             logs.some((line) => line.includes('Summary') || line.includes('Total queued')),
             false,
         );
+    });
+
+    it('suppresses SpinnerStatus stdout writes when progress is detached', async () => {
+        const progress = new AttachableProgress({
+            start() {},
+            stop() {},
+            setBatchProgress() {},
+            setGalleryProgress() {},
+            clearGalleryProgress() {},
+            logLine() {},
+        });
+
+        const writes: string[] = [];
+        const stream = {
+            write: (chunk: string) => {
+                writes.push(chunk);
+                return true;
+            },
+        };
+
+        progress.detach();
+        const detachedNonTty = new SpinnerStatus('Connecting...', {
+            isAttached: () => progress.attached,
+            isTty: false,
+            stream,
+        });
+        detachedNonTty.stop();
+        assert.equal(writes.length, 0);
+
+        const detachedTty = new SpinnerStatus('Connecting...', {
+            isAttached: () => progress.attached,
+            isTty: true,
+            stream,
+        });
+        await new Promise((r) => setTimeout(r, 110));
+        detachedTty.stop();
+        assert.equal(writes.length, 0);
+
+        progress.attach();
+        const attachedTty = new SpinnerStatus('Connecting...', {
+            isAttached: () => progress.attached,
+            isTty: true,
+            stream,
+        });
+        progress.setActiveSpinner(attachedTty);
+        await new Promise((r) => setTimeout(r, 110));
+        progress.detach();
+        const countAfterDetach = writes.length;
+        assert.ok(countAfterDetach >= 2);
+        assert.equal(writes[countAfterDetach - 1], '\r\x1b[2K');
+
+        await new Promise((r) => setTimeout(r, 110));
+        attachedTty.stop();
+        assert.equal(writes.length, countAfterDetach);
     });
 });
 

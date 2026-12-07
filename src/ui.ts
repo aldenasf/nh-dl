@@ -215,24 +215,43 @@ export class ResizeAwareProgress {
     }
 }
 
+export interface SpinnerOptions {
+    isAttached?: () => boolean;
+    isTty?: boolean;
+    stream?: { write: (chunk: string) => unknown };
+}
+
 export class SpinnerStatus {
     private timer: ReturnType<typeof setInterval> | null = null;
     private text: string;
     private idx = 0;
+    private hasWritten = false;
     private readonly isTty: boolean;
+    private readonly isAttached: () => boolean;
+    private readonly stream?: { write: (chunk: string) => unknown };
 
-    constructor(initialText: string) {
+    constructor(initialText: string, options: SpinnerOptions = {}) {
         this.text = initialText;
-        this.isTty = Boolean(process.stdout.isTTY);
+        this.isTty = options.isTty ?? Boolean(process.stdout.isTTY);
+        this.isAttached = options.isAttached ?? (() => true);
+        this.stream = options.stream;
         if (this.isTty) {
             const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧'];
             this.timer = setInterval(() => {
+                if (!this.isAttached()) return;
                 const frame = frames[this.idx % frames.length];
                 this.idx += 1;
-                process.stdout.write(`\r\x1b[2K${chalk.cyan(frame)} ${this.text}`);
+                this.hasWritten = true;
+                (this.stream ?? process.stdout).write(`\r\x1b[2K${chalk.cyan(frame)} ${this.text}`);
             }, 90);
-        } else {
-            console.log(`${chalk.cyan('›')} ${this.text}`);
+        } else if (this.isAttached()) {
+            this.hasWritten = true;
+            const line = `${chalk.cyan('›')} ${this.text}`;
+            if (this.stream) {
+                this.stream.write(`${line}\n`);
+            } else {
+                console.log(line);
+            }
         }
     }
 
@@ -240,11 +259,20 @@ export class SpinnerStatus {
         this.text = nextText;
     }
 
+    clearLine(): void {
+        if (this.isTty && this.hasWritten) {
+            (this.stream ?? process.stdout).write('\r\x1b[2K');
+            this.hasWritten = false;
+        }
+    }
+
     stop(): void {
         if (this.timer) {
             clearInterval(this.timer);
             this.timer = null;
-            process.stdout.write('\r\x1b[2K');
+        }
+        if (this.isAttached()) {
+            this.clearLine();
         }
     }
 }
@@ -289,12 +317,17 @@ export class AttachableProgress implements ProgressSink {
     public attached = true;
     public readonly bufferedLogs: string[] = [];
     private started = false;
+    private activeSpinner: SpinnerStatus | null = null;
     private lastBatchDone = 0;
     private lastBatchTotal = 0;
     private lastGallery: { label: string; done: number; total: number; speed: string } | null =
         null;
 
     constructor(private readonly inner: ProgressSink) {}
+
+    setActiveSpinner(spinner: SpinnerStatus | null): void {
+        this.activeSpinner = spinner;
+    }
 
     start(): void {
         this.started = true;
@@ -311,6 +344,7 @@ export class AttachableProgress implements ProgressSink {
     detach(): void {
         if (!this.attached) return;
         this.attached = false;
+        this.activeSpinner?.clearLine();
         this.inner.stop();
     }
 
