@@ -69,8 +69,6 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 
 ## Performance & Maintenance
 
-- [ ] **Ignore local `test/` gallery downloads (`.gitignore`)**
-  - Add `test/` to `.gitignore` so downloaded sample galleries are not tracked by Git or included in Repomix snapshots (keep unit/integration tests in `tests/`).
 - [ ] **Cache `LibraryIndex.rescan()` entries (`src/web/library.ts`)**
   - Cache scanned `GalleryEntry` objects keyed by `(path, mtimeMs, size)` so unchanged `.cbz`, `.pdf`, and gallery folders are not re-read and unzipped on every live `--serve` rescan.
 - [ ] **Sync documentation with current features (`AGENTS.md`, `README.md`)**
