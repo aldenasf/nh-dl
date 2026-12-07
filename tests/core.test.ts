@@ -305,14 +305,14 @@ describe('Storage sanitization and fast-skip scan', () => {
         await fs.writeFile(path.join(dir, '[300] Flat.pdf'), '%PDF-1.4');
         await fs.writeFile(path.join(dir, '[300] Flat.cbz'), 'PK');
 
-        assert.deepEqual([...scanCompletedIds(dir, ['image'], false)], [100]);
-        assert.deepEqual([...scanCompletedIds(dir, ['image', 'pdf'], false)], [100]);
-        assert.deepEqual([...scanCompletedIds(dir, ['pdf'], false)], [100]);
-        assert.deepEqual([...scanCompletedIds(dir, ['cbz'], false)], [100]);
-        assert.deepEqual([...scanCompletedIds(dir, ['pdf', 'cbz'], false)], [100]);
-        assert.deepEqual([...scanCompletedIds(dir, ['pdf'], true)], [300]);
-        assert.deepEqual([...scanCompletedIds(dir, ['cbz'], true)], [300]);
-        assert.deepEqual([...scanCompletedIds(dir, ['pdf', 'cbz'], true)], [300]);
+        assert.deepEqual(Array.from(scanCompletedIds(dir, ['image'], false)), [100]);
+        assert.deepEqual(Array.from(scanCompletedIds(dir, ['image', 'pdf'], false)), [100]);
+        assert.deepEqual(Array.from(scanCompletedIds(dir, ['pdf'], false)), [100]);
+        assert.deepEqual(Array.from(scanCompletedIds(dir, ['cbz'], false)), [100]);
+        assert.deepEqual(Array.from(scanCompletedIds(dir, ['pdf', 'cbz'], false)), [100]);
+        assert.deepEqual(Array.from(scanCompletedIds(dir, ['pdf'], true)), [300]);
+        assert.deepEqual(Array.from(scanCompletedIds(dir, ['cbz'], true)), [300]);
+        assert.deepEqual(Array.from(scanCompletedIds(dir, ['pdf', 'cbz'], true)), [300]);
     });
 
     it('sorts non-zero-padded page filenames in natural numeric order', async () => {

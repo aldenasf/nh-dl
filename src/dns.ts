@@ -345,7 +345,7 @@ export async function httpsDownloadToFile(
         }, timeoutMs);
 
         req.on('timeout', () => {
-            req.destroy();
+            req?.destroy();
             cleanupTmp();
             finish({ status: 'retry', bytes: 0 });
         });

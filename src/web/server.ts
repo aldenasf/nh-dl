@@ -530,7 +530,8 @@ export function createWebServer(options: WebServerOptions): {
                     sendJson(res, 400, { error: 'JSON object expected' });
                     return;
                 }
-                const state = await enqueueState(() => updateWebState(payload, statePath));
+                const validPayload = payload;
+                const state = await enqueueState(() => updateWebState(validPayload, statePath));
                 sendJson(res, 200, state);
                 return;
             }

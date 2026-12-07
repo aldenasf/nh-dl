@@ -74,7 +74,7 @@ export function normalizeGalleryPayload(raw: Record<string, unknown>): Normalize
             : (raw.cover ?? legacyImages?.cover ?? null);
     const rawPages = Array.isArray(raw.pages)
         ? raw.pages
-        : Array.isArray(legacyImages?.pages)
+        : legacyImages && Array.isArray(legacyImages.pages)
           ? legacyImages.pages
           : [];
 
