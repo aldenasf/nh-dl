@@ -23,21 +23,21 @@ npm test         # Build, compile tests to .test-dist/, copy static assets, run 
 
 - `bin/cli.ts` — CLI binary entrypoint (`dist/bin/cli.js`), invokes `main()`.
 - `scripts/copy-assets.mjs` — Copies `src/web/static/` into `dist/` or `.test-dist/`.
-- `src/cli.ts` — `commander` subcommands (`download`/`dl`, `search`, `favorites`/`fav`, `serve`, `setup`/`setup-fast-pdf`), input/code parsing, custom help output.
-- `src/interactive.ts` — `@clack/prompts` interactive menu and setup wizard.
-- `src/main.ts` — Top-level orchestration (`runApp`, `downloadCodesList`, search/favorites/setup/serve handlers, `SIGINT` abort handling, `failed_codes.txt`).
-- `src/api.ts` — `NHentaiClient` for `https://nhentai.net/api/v2`, payload normalization, auth headers (`Key ...` / `User ...`), paginated async generators.
-- `src/dns.ts` — Cloudflare DoH (`1.1.1.1`) custom `lookup` for `*.nhentai.net`, `httpsGetBuffer`, and `httpsDownloadToFile` (streaming download with atomic `.tmp` rename and `AbortSignal`).
+- `src/cli.ts` — `commander` subcommands (`download`/`dl`, `search`, `favorites`/`fav`, `serve`, `setup`/`setup-fast-pdf`), input/code parsing, dynamic `package.json` version lookup, custom help output.
+- `src/interactive.ts` — `@clack/prompts` interactive session loop (`runInteractiveSession`), return-to-menu navigation (`BackToMenuError`), background download & Web UI management (`m`/`Esc`/`w`/`q` hotkeys), and setup wizard.
+- `src/main.ts` — Top-level orchestration (`runApp`, `downloadCodesList`, `startDownloadJob`, search/favorites/setup/serve handlers, `SIGINT` abort handling, `failed_codes.txt`).
+- `src/api.ts` — `NHentaiClient` for `https://nhentai.net/api/v2`, payload normalization, auth headers (`Key ...` / `User ...`), paginated async generators, retry with exponential backoff (`429`/`5xx`, honoring `Retry-After`), and `AbortSignal` support.
+- `src/dns.ts` — Cloudflare DoH (`1.1.1.1`) custom `lookup` for `*.nhentai.net`, `httpsGetBuffer` (with `AbortSignal`), and `httpsDownloadToFile` (streaming download with atomic `.tmp` rename and `AbortSignal`).
 - `src/downloader.ts` — `ConcurrencyLimiter`, CDN mirror rotation (`IMAGE_MIRRORS`, `THUMB_MIRRORS`), 404 alternate-extension fallback, metadata extraction, and `downloadGallery`.
-- `src/storage.ts` — Windows-safe filename sanitization, folder naming (`both`/`title`/`code`), `info.json` writes, and fast-skip `scanCompletedIds`.
+- `src/storage.ts` — Windows-safe filename sanitization, natural numeric filename sorting (`compareFilenames`), folder naming (`both`/`title`/`code`), `info.json` writes, and fast-skip `scanCompletedIds`.
 - `src/pdf.ts` — PDF builder (`pdf-lib`) using portable WASM WebP decoding (`@jsquash/webp` + `fast-png`) or optional native `sharp` installed into `~/.nh-dl/native`.
 - `src/cbz.ts` — Store-mode (`level: 0`) `.cbz` archive builder via `fflate` with `ComicInfo.xml`.
 - `src/state.ts` — `.nh_dl.json` CLI state, `~/.nh-dl/config.json` user config (`0o600`), format normalization, and credential precedence (`CLI flags -> env/.env -> ~/.nh-dl/config.json`).
 - `src/types.ts` — Shared TypeScript interfaces and union types.
-- `src/ui.ts` — `chalk` output helpers, `BatchLogBuffer`, `ResizeAwareProgress` (`cli-progress`), and `SpinnerStatus`.
-- `src/web/library.ts` — `LibraryIndex` and `GalleryEntry` scanner (indexes image folders, folder PDFs, and flat PDFs; `.cbz` is not indexed yet).
+- `src/ui.ts` — `chalk` output helpers, `BatchLogBuffer`, `ResizeAwareProgress` (`cli-progress`), `AttachableProgress`, `SpinnerStatus`, and `TerminalKeyListener`.
+- `src/web/library.ts` — `LibraryIndex` and `GalleryEntry` scanner (indexes image folders, folder/flat `.pdf` files, and folder/flat `.cbz` archives with `ComicInfo.xml` metadata fallback via `fflate`).
 - `src/web/state.ts` — `.nh_dl_web.json` persistence (library dir, bookmarks, reading progress, reader prefs, censor mode, search history).
-- `src/web/server.ts` — Native `node:http` web server (`DEFAULT_WEB_PORT = 17013`), REST API, byte-range media streaming, PIN auth (HMAC cookie + Basic Auth), and serialized state write queue.
+- `src/web/server.ts` — Native `node:http` web server (`DEFAULT_WEB_PORT = 17013`), REST API, SSE live library updates (`/api/events`), byte-range media streaming, on-demand PDF cover (`DCTDecode`/`FlateDecode`) and CBZ page extraction, PIN auth (HMAC cookie + Basic Auth), local-client enforcement on mutating endpoints, and serialized state write queue.
 - `src/web/static/` — Vanilla HTML/CSS/JS SPA (`index.html`, `app.js`, `styles.css`). No bundler or build step.
 - `tests/core.test.ts`, `tests/web.test.ts` — Unit and HTTP integration tests using `node:test` and `node:assert/strict`.
 
@@ -54,8 +54,9 @@ npm test         # Build, compile tests to .test-dist/, copy static assets, run 
 - **Atomic file writes:** Write state JSONs, `info.json`, downloaded pages, PDFs, and CBZs to a `*.tmp` file and `fs.rename()` into place. Always remove `*.tmp` on error or abort.
 - **Web server security (`src/web/server.ts`):**
   - Validate single path segments with `isSafeSingleSegment()` and verify containment with `isWithinRoot()`.
-  - Only serve gallery media listed in `GalleryEntry.allowedFiles`.
+  - Only serve gallery media listed in `GalleryEntry.allowedFiles`, `GalleryEntry.cbzEntries`, or synthetic `.cover.img` PDF covers.
   - Compare PINs and session tokens with `timingSafeMatch()` (`crypto.timingSafeEqual`).
+  - Restrict mutating endpoints (`POST /api/rescan`, `POST /api/library-dir`, `PATCH /api/state`) to loopback clients via `isLocalClient()`.
   - Serialize all `.nh_dl_web.json` reads/writes through `enqueueState()`.
 - **No secret leakage:** Never log or render raw `token` or `apiKey` values in CLI output, banners, or interactive summary cards.
 - **Tests must stay offline and isolated:** Inject mocks/overrides (`httpGet`, `downloader`, `interactiveHandler`, `userConfigPath`, `statePath`, temp dirs via `os.tmpdir()`) and bind test HTTP servers to `127.0.0.1` on port `0`. Clean up temp directories and close servers in `afterEach`.

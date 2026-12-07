@@ -7,7 +7,7 @@ CLI batch downloader and local offline web reader for nhentai galleries. Require
 - **Flexible batch downloads:** Accepts gallery codes, URLs, comma-separated lists, text files, search queries, or authenticated account favorites.
 - **Multiple output formats:** Save page images, `.pdf`, `.cbz` (with `ComicInfo.xml`), or any combination, with optional `--flat` archive output.
 - **Resilient networking:** Built-in Cloudflare DNS-over-HTTPS (`1.1.1.1`) for `*.nhentai.net` (bypasses ISP DNS blocks), automatic CDN mirror rotation, 404 extension fallback, local fast-skip/resume, and clean `Ctrl+C` temporary file cleanup.
-- **Offline web reader:** Built-in dark-themed SPA with live tag/artist filtering, advanced search syntax, bookmarks, reading progress, vertical/single-page modes, image censor modes, and optional LAN sharing with PIN protection.
+- **Offline web reader:** Built-in dark-themed SPA supporting image folders, `.pdf`, and `.cbz` archives, with live tag/artist filtering, advanced search syntax, bookmarks, reading progress, vertical/single-page modes, image censor modes, live updates during `--serve` downloads, and optional LAN sharing with PIN protection.
 
 ## Quick Start
 
@@ -37,6 +37,16 @@ Also works with `pnpm dlx nh-dl`, `yarn dlx nh-dl`, `bunx nh-dl`, or globally vi
 ## Interactive Mode
 
 Run `nh-dl` without arguments to open the interactive menu. Download, search, and favorites flows can launch the local web reader and configure its port, LAN exposure, and optional PIN. The favorites flow also lets you choose folder naming, concurrency, and full synchronization, and lets you authenticate with either an access token or an API key. Entered credentials are used for the current run only; use `nh-dl setup` to save defaults.
+
+The interactive UI stays open across runs, letting you return to the menu (`Esc` / `Ctrl+C` at prompts) and manage background tasks:
+
+- **During a download:**
+  - `m` or `Esc`: Return to the main menu while keeping the download running in the background (live `[done/total]` progress updates directly in the menu, with options to reattach or cancel).
+  - `w`: Toggle the local Web UI server on or off without interrupting the download.
+  - `Ctrl+C`: Abort the active download and clean up temporary files.
+- **In the Web UI status view:**
+  - `m` or `Esc`: Return to the main menu while keeping the Web UI server running in the background.
+  - `q` or `Ctrl+C`: Stop the Web UI server and return to the main menu.
 
 ## Commands
 
@@ -110,7 +120,7 @@ nh-dl serve --expose --pin 1234
 | `-o, --output <dir>` | Library directory (default: `./downloads`) |
 | `--port <port>` | Server port (default: `17013`) |
 | `--host <addr>` | Bind address (default: `127.0.0.1`) |
-| `--expose` | Bind `0.0.0.0` to expose the reader over your local network |
+| `--expose` | Bind `0.0.0.0` to expose the reader over your local network (read-only for remote clients) |
 | `--pin <pin>` | Require a PIN/password to access the web reader |
 | `--auth <pin>` | Alias for `--pin` |
 
@@ -175,7 +185,7 @@ Credentials are resolved in the following order:
 
 ## Web Reader Reference
 
-The local web reader provides a filterable library grid, Tags and Artists directories, a Random gallery picker, local bookmarks and reading progress, vertical strip and single-page reading modes, configurable zoom/scroll speed, and an image visibility toggle (`Show Images`, `Censor (Hover)`, `Fully Censor`).
+The local web reader provides a filterable library grid (with `PDF`/`CBZ` format badges and live auto-refresh via SSE during `--serve` downloads), Tags and Artists directories, a Random gallery picker, local bookmarks and reading progress, vertical strip and single-page reading modes, configurable image fit (`width`, `height`, `original`), zoom/scroll speed, and an image visibility toggle (`Show Images`, `Censor (Hover)`, `Fully Censor`). When exposed over LAN, mutating actions (changing the library folder, rescanning, and saving server state) are restricted to local loopback clients.
 
 ### Search Syntax
 
@@ -203,7 +213,7 @@ The web reader search bar supports space-separated terms, `-` negation, autocomp
 | `D` / `Right` | Next page (`Shift` skips 5 pages) |
 | `W` / `Up` | Scroll up (`Shift` scrolls faster) |
 | `S` / `Down` | Scroll down (`Shift` scrolls faster) |
-| `F` | Toggle fit width / fit height |
+| `F` | Cycle image fit (`width` -> `height` -> `original`) |
 | `+` / `-` | Zoom in / out (100% to 300%) |
 | `Esc` | Close modal or return to gallery info |
 

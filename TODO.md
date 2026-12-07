@@ -71,5 +71,5 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 
 - [ ] **Cache `LibraryIndex.rescan()` entries (`src/web/library.ts`)**
   - Cache scanned `GalleryEntry` objects keyed by `(path, mtimeMs, size)` so unchanged `.cbz`, `.pdf`, and gallery folders are not re-read and unzipped on every live `--serve` rescan.
-- [ ] **Sync documentation with current features (`AGENTS.md`, `README.md`)**
+- [x] **Sync documentation with current features (`AGENTS.md`, `README.md`)**
   - Update `AGENTS.md` to note that `src/web/library.ts` indexes `.cbz` archives and parses `ComicInfo.xml`, and document the interactive session hotkeys (`m` / `Esc` to background, `w` to toggle Web UI, live menu progress) in `README.md`.
