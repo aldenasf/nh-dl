@@ -5,9 +5,12 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import chalk from 'chalk';
+import { encode as encodePng } from 'fast-png';
 import { unzipSync } from 'fflate';
-import { PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import type { PDFObject } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib';
 import { printInfo, printSuccess, printWarning } from '../ui.js';
 import { LibraryIndex } from './library.js';
 import { loadWebState, updateWebState, WEB_STATE_FILE } from './state.js';
@@ -84,6 +87,67 @@ async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, u
     return parsed as Record<string, unknown>;
 }
 
+function resolveFlateChannels(
+    doc: PDFDocument,
+    colorSpaceObj: PDFObject | undefined,
+): 1 | 3 | null {
+    const cs = doc.context.lookup(colorSpaceObj);
+    if (cs === PDFName.of('DeviceRGB')) return 3;
+    if (cs === PDFName.of('DeviceGray')) return 1;
+    if (cs instanceof PDFArray && cs.size() >= 1) {
+        const kind = doc.context.lookup(cs.get(0));
+        if (kind === PDFName.of('CalRGB')) return 3;
+        if (kind === PDFName.of('CalGray')) return 1;
+        if (kind === PDFName.of('ICCBased') && cs.size() >= 2) {
+            const profile = doc.context.lookup(cs.get(1));
+            if (profile instanceof PDFRawStream) {
+                const nObj = doc.context.lookup(profile.dict.get(PDFName.of('N')));
+                if (nObj instanceof PDFNumber) {
+                    const n = nObj.asNumber();
+                    if (n === 1 || n === 3) return n;
+                }
+            }
+        }
+    }
+    return null;
+}
+
+function decodeFlatePdfImage(doc: PDFDocument, stream: PDFRawStream): Uint8Array | null {
+    const decodeParms = doc.context.lookup(stream.dict.get(PDFName.of('DecodeParms')));
+    if (decodeParms instanceof PDFDict) {
+        const predictor = doc.context.lookup(decodeParms.get(PDFName.of('Predictor')));
+        if (predictor instanceof PDFNumber && predictor.asNumber() > 1) {
+            return null;
+        }
+    }
+
+    const widthObj = doc.context.lookup(stream.dict.get(PDFName.of('Width')));
+    const heightObj = doc.context.lookup(stream.dict.get(PDFName.of('Height')));
+    const width = widthObj instanceof PDFNumber ? widthObj.asNumber() : 0;
+    const height = heightObj instanceof PDFNumber ? heightObj.asNumber() : 0;
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+        return null;
+    }
+
+    const bpcObj = doc.context.lookup(stream.dict.get(PDFName.of('BitsPerComponent')));
+    const bpc = bpcObj instanceof PDFNumber ? bpcObj.asNumber() : 8;
+    if (bpc !== 8) return null;
+
+    const channels = resolveFlateChannels(doc, stream.dict.get(PDFName.of('ColorSpace')));
+    if (!channels) return null;
+
+    const inflated = zlib.inflateSync(stream.contents);
+    const expectedBytes = width * height * channels;
+    if (inflated.length < expectedBytes) return null;
+
+    return encodePng({
+        width,
+        height,
+        channels,
+        data: new Uint8Array(inflated.buffer, inflated.byteOffset, expectedBytes),
+    });
+}
+
 async function extractFirstPdfImage(
     pdfPath: string,
 ): Promise<{ bytes: Uint8Array; mime: string } | null> {
@@ -105,15 +169,21 @@ async function extractFirstPdfImage(
             if (!(obj instanceof PDFRawStream)) continue;
             if (obj.dict.get(PDFName.of('Subtype')) !== PDFName.of('Image')) continue;
 
-            const filter = obj.dict.get(PDFName.of('Filter'));
-            const filterName = filter?.toString() ?? '';
-            if (filterName.includes('DCTDecode')) {
+            const rawFilter = doc.context.lookup(obj.dict.get(PDFName.of('Filter')));
+            const filter =
+                rawFilter instanceof PDFArray && rawFilter.size() === 1
+                    ? doc.context.lookup(rawFilter.get(0))
+                    : rawFilter;
+
+            if (filter === PDFName.of('DCTDecode')) {
                 return { bytes: obj.contents, mime: 'image/jpeg' };
             }
-            if (filterName.includes('FlateDecode')) {
-                return { bytes: obj.contents, mime: 'image/png' };
+            if (filter === PDFName.of('FlateDecode')) {
+                const pngBytes = decodeFlatePdfImage(doc, obj);
+                if (pngBytes) {
+                    return { bytes: pngBytes, mime: 'image/png' };
+                }
             }
-            return { bytes: obj.contents, mime: 'application/octet-stream' };
         }
     } catch {
         // Fallback to placeholder in UI if PDF has no extractable image stream

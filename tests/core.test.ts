@@ -31,7 +31,7 @@ import {
     promptWebReaderOptions,
     runInteractiveSession,
 } from '../src/interactive.js';
-import { downloadCodesList, type DownloadJob } from '../src/main.js';
+import { type DownloadJob, downloadCodesList } from '../src/main.js';
 import { buildPdfFromImages, resetPdfEngineCache, resolvePdfEngine } from '../src/pdf.js';
 import {
     loadState,

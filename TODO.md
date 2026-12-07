@@ -16,7 +16,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - Version `'1.0.0'` is hardcoded in `program.version(...)` and `formatCliHelp`. Also update the `setup-fast-pdf` alias check in `setupCmd.action` to inspect the parsed command/argv instead of global `process.argv`.
 - [x] **Defer background summary suppression check (`src/main.ts`)**
   - `startDownloadJob` evaluates `suppressSummary: !progress.attached` when the job starts rather than when it finishes; if detached mid-run (`m` / `Esc`), `downloadCodesList` prints the batch summary over active `@clack/prompts` menus. Pass a thunk (`shouldSuppressSummary: () => !progress.attached`) evaluated right before printing.
-- [ ] **Fix `FlateDecode` PDF cover extraction (`src/web/server.ts`)**
+- [x] **Fix `FlateDecode` PDF cover extraction (`src/web/server.ts`)**
   - In `extractFirstPdfImage()`, raw zlib-compressed `FlateDecode` XObject streams are served as `image/png` without a PNG header/`IHDR` chunk and fail to render in browsers. Decode and encode them via `fast-png` using `/Width`, `/Height`, and `/ColorSpace`, or return `null` so the UI falls back to the placeholder cleanly.
 - [ ] **Wire `AbortSignal` into API requests and retry backoffs (`src/dns.ts`, `src/api.ts`)**
   - Honor `options.signal` in `httpsGetBuffer()` and `NHentaiClient` (including retry `sleep()` delays and paginated `search`/`favorites` fetches) so `Ctrl+C` and menu cancellations abort immediately.
