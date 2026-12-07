@@ -230,23 +230,3 @@ export function scanCompletedIds(
 
     return completed;
 }
-
-export async function isGalleryComplete(
-    galleryDir: string,
-    totalPages: number,
-    outputFormats: OutputFormat[] = ['image'],
-    folderName?: string,
-): Promise<boolean> {
-    if (!fsSync.existsSync(galleryDir) || outputFormats.length === 0) {
-        return false;
-    }
-    const hasImages = (await getPageImages(galleryDir)).length >= totalPages;
-    const hasPdf = isNonEmptyFileSync(getPdfPath(galleryDir, folderName));
-    const hasCbz = isNonEmptyFileSync(getCbzPath(galleryDir, folderName));
-
-    return (
-        (!outputFormats.includes('image') || hasImages) &&
-        (!outputFormats.includes('pdf') || hasPdf) &&
-        (!outputFormats.includes('cbz') || hasCbz)
-    );
-}

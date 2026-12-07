@@ -41,7 +41,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - `NHentaiClient.requestJson` retries transient `429` rate limits, `5xx` errors, and network timeouts with exponential backoff (and honors `Retry-After`) during metadata, search, and favorites pagination.
 - [x] **Expand interactive mode option parity (`src/interactive.ts`)**
   - Allow configuring `folderName`, `concurrency`, `fullSync`, `serve`, and API key entry in interactive `favorites` mode, and allow configuring `port`/`expose`/`pin` when enabling `--serve` in interactive download/search modes.
-- [ ] **Clean up unused `isGalleryComplete` helper (`src/storage.ts`)**
-  - `isGalleryComplete` is unused dead code and does not support `--flat` mode; either remove it or wire it into `downloadGallery` with `flat` support.
+- [x] **Clean up unused `isGalleryComplete` helper (`src/storage.ts`)**
+  - `isGalleryComplete` was unused dead code and did not support `--flat` mode; removed it to avoid a misleading secondary completion path.
 - [ ] Ability to return to menu
 - [ ] Handle 429 Rate Limit from nhentai in terminal
