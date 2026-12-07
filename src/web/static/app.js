@@ -599,11 +599,32 @@
     return el("span", "card-flag-text", lang.slice(0, 2).toUpperCase());
   }
 
+  function getFormatKind(g) {
+    if (!g) return null;
+    if (g.has_pdf && !g.has_cbz && !g.has_images) return "pdf";
+    if (g.has_cbz && !g.has_pdf) return "cbz";
+    return null;
+  }
+
+  function formatLabel(kind) {
+    return kind === "cbz" ? "CBZ" : "PDF";
+  }
+
+  function createFormatBadge(kind, pageCount, extraClass = "") {
+    const badge = el("span", `format-badge format-${kind}${extraClass ? ` ${extraClass}` : ""}`);
+    badge.appendChild(el("span", "format-badge-label", formatLabel(kind)));
+    if (Number.isFinite(pageCount) && pageCount > 0) {
+      badge.appendChild(el("span", "format-badge-count", `${pageCount}p`));
+    }
+    return badge;
+  }
+
   function renderPdfPlaceholder(g) {
-    const ph = el("div", "pdf-placeholder");
-    ph.appendChild(el("span", "", "PDF"));
-    if (g.id) ph.appendChild(el("small", "", `#${g.id}`));
-    if (g.page_count > 0) ph.appendChild(el("small", "", `${g.page_count} pages`));
+    const kind = getFormatKind(g) || (g && g.has_cbz ? "cbz" : "pdf");
+    const ph = el("div", `pdf-placeholder format-placeholder format-${kind}`);
+    ph.appendChild(el("span", "format-placeholder-label", formatLabel(kind)));
+    if (g && g.id) ph.appendChild(el("small", "", `#${g.id}`));
+    if (g && g.page_count > 0) ph.appendChild(el("small", "", `${g.page_count} pages`));
     return ph;
   }
 
@@ -643,7 +664,12 @@
         prog.page >= g.page_count ? "Read" : `${prog.page}/${g.page_count}`;
       coverWrap.appendChild(el("span", "badge-progress", label));
     } else if (g.page_count > 0) {
-      coverWrap.appendChild(el("span", "badge-progress", `${g.page_count}p`));
+      const formatKind = getFormatKind(g);
+      if (formatKind) {
+        coverWrap.appendChild(createFormatBadge(formatKind, g.page_count, "badge-progress"));
+      } else {
+        coverWrap.appendChild(el("span", "badge-progress", `${g.page_count}p`));
+      }
     }
 
     const captionWrap = el("div", "card-caption-wrap");
@@ -984,7 +1010,12 @@
     if (detail.page_count > 0) {
       const pRow = el("div", "meta-row");
       pRow.appendChild(el("span", "meta-label", "Pages:"));
-      pRow.appendChild(el("span", "pill-name", String(detail.page_count)));
+      const formatKind = getFormatKind(detail);
+      if (formatKind) {
+        pRow.appendChild(createFormatBadge(formatKind, detail.page_count, "meta-format-badge"));
+      } else {
+        pRow.appendChild(el("span", "pill-name", String(detail.page_count)));
+      }
       metaRows.appendChild(pRow);
     }
     infoCol.appendChild(metaRows);

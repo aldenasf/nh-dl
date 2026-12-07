@@ -30,8 +30,8 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - Sorting currently uses `localeCompare` without `{ numeric: true }`, which orders non-zero-padded external galleries (e.g., `1.jpg`, `2.jpg`, `10.jpg`) incorrectly.
 - [x] **Improve flat `.pdf` metadata and cover thumbnails (`src/web/library.ts`, `src/web/static/app.js`)**
   - Flat `.pdf` files currently display a generic `PDF` placeholder and `0` page count because no `info.json` or cover image is saved in `--flat` archive-only mode.
+- [x] "PDF", "CBZ" tag in card preview
 - [ ] In-browser PDF reader
-- [ ] "PDF" tag in card preview
 
 ## Downloader & CLI Improvements
 

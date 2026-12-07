@@ -262,6 +262,7 @@ export interface GallerySummary {
     pdf_url: string | null;
     has_images: boolean;
     has_pdf: boolean;
+    has_cbz: boolean;
 }
 
 export interface GalleryDetail extends GallerySummary {
@@ -316,6 +317,7 @@ export class GalleryEntry {
             pdf_url: this.mediaUrl(this.pdfName),
             has_images: this.pages.length > 0,
             has_pdf: this.pdfName !== null,
+            has_cbz: this.cbzPath !== null,
         };
     }
 

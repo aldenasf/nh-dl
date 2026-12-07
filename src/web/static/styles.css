@@ -537,13 +537,21 @@ button, input, select {
   background: linear-gradient(145deg, #1b1b1b, #121212);
 }
 
-.pdf-placeholder span {
-  background: var(--accent);
+.format-placeholder-label {
   color: #fff;
   font-weight: 800;
   padding: 3px 10px;
   border-radius: 3px;
   font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.format-placeholder.format-pdf .format-placeholder-label {
+  background: #d94848;
+}
+
+.format-placeholder.format-cbz .format-placeholder-label {
+  background: #3a8dde;
 }
 
 .badge-fav {
@@ -569,6 +577,55 @@ button, input, select {
   font-size: 11px;
   font-weight: 600;
   border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.format-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.format-badge-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+}
+
+.format-badge-count {
+  color: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.format-badge.format-pdf .format-badge-label {
+  background: #d94848;
+}
+
+.format-badge.format-cbz .format-badge-label {
+  background: #3a8dde;
+}
+
+.badge-progress.format-badge {
+  gap: 5px;
+  padding: 2px 5px 2px 2px;
+}
+
+.meta-format-badge {
+  color: var(--text-primary);
+}
+
+.meta-format-badge .format-badge-count {
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .card-caption-wrap {
