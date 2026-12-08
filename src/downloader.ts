@@ -474,25 +474,85 @@ export async function downloadGallery(
     const totalPages = meta.pages;
     const mediaId = meta.media_id;
 
-    if (flat && !wantsImage && (wantsPdf || wantsCbz)) {
-        await fs.mkdir(outputDir, { recursive: true });
-        const pdfPath = path.join(outputDir, `${folderName}.pdf`);
-        const cbzPath = path.join(outputDir, `${folderName}.cbz`);
-        const needPdf = wantsPdf && !isNonEmptyFile(pdfPath);
-        const needCbz = wantsCbz && !isNonEmptyFile(cbzPath);
+    try {
+        if (flat && !wantsImage && (wantsPdf || wantsCbz)) {
+            await fs.mkdir(outputDir, { recursive: true });
+            const pdfPath = path.join(outputDir, `${folderName}.pdf`);
+            const cbzPath = path.join(outputDir, `${folderName}.cbz`);
+            const needPdf = wantsPdf && !isNonEmptyFile(pdfPath);
+            const needCbz = wantsCbz && !isNonEmptyFile(cbzPath);
 
-        if (!needPdf && !needCbz) {
+            if (!needPdf && !needCbz) {
+                return { ok: true, message: `Already completed: ${folderName}` };
+            }
+
+            const tmpDir = await fs.mkdtemp(path.join(outputDir, `.tmp_${galleryId}_`));
+            try {
+                const { ok, successPages } = await downloadGalleryPages({
+                    gallery,
+                    galleryId,
+                    mediaId,
+                    targetDir: tmpDir,
+                    concurrency,
+                    coverExt,
+                    title,
+                    progress,
+                    downloader,
+                    signal,
+                });
+                if (signal?.aborted) {
+                    return { ok: false, message: 'Aborted by user' };
+                }
+                if (!ok) {
+                    return {
+                        ok: false,
+                        message: `Incomplete: ${successPages}/${totalPages} pages downloaded`,
+                    };
+                }
+
+                const pageImages = await getPageImages(tmpDir);
+                const savedLabels: string[] = [];
+                if (needPdf) {
+                    await buildPdfFromImages(pageImages, pdfPath, { engine: pdfEngine });
+                    savedLabels.push('PDF');
+                }
+                if (needCbz) {
+                    await buildCbzFromImages(pageImages, cbzPath, saveInfo ? meta : undefined);
+                    savedLabels.push('CBZ');
+                }
+                return {
+                    ok: true,
+                    message: `Saved ${savedLabels.join(' + ')} (${totalPages}p) -> ${folderName}`,
+                };
+            } finally {
+                await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+            }
+        }
+
+        const galleryDir = await createGalleryDir(outputDir, folderName);
+        const pdfPath = flat
+            ? path.join(outputDir, `${folderName}.pdf`)
+            : getPdfPath(galleryDir, folderName);
+        const cbzPath = flat
+            ? path.join(outputDir, `${folderName}.cbz`)
+            : getCbzPath(galleryDir, folderName);
+        const hasPdf = isNonEmptyFile(pdfPath);
+        const hasCbz = isNonEmptyFile(cbzPath);
+        const hasImages = (await getPageImages(galleryDir)).length >= totalPages;
+
+        if ((!wantsImage || hasImages) && (!wantsPdf || hasPdf) && (!wantsCbz || hasCbz)) {
             return { ok: true, message: `Already completed: ${folderName}` };
         }
 
-        const tmpDir = await fs.mkdtemp(path.join(outputDir, `.tmp_${galleryId}_`));
-        try {
+        const coverDest = path.join(galleryDir, coverFilename);
+        if (!hasImages || !fsSync.existsSync(coverDest)) {
             const { ok, successPages } = await downloadGalleryPages({
                 gallery,
                 galleryId,
                 mediaId,
-                targetDir: tmpDir,
+                targetDir: galleryDir,
                 concurrency,
+                coverDest,
                 coverExt,
                 title,
                 progress,
@@ -508,98 +568,35 @@ export async function downloadGallery(
                     message: `Incomplete: ${successPages}/${totalPages} pages downloaded`,
                 };
             }
-
-            const pageImages = await getPageImages(tmpDir);
-            const savedLabels: string[] = [];
-            if (needPdf) {
-                await buildPdfFromImages(pageImages, pdfPath, { engine: pdfEngine });
-                savedLabels.push('PDF');
-            }
-            if (needCbz) {
-                await buildCbzFromImages(pageImages, cbzPath, saveInfo ? meta : undefined);
-                savedLabels.push('CBZ');
-            }
-            return {
-                ok: true,
-                message: `Saved ${savedLabels.join(' + ')} (${totalPages}p) -> ${folderName}`,
-            };
-        } catch (err) {
-            return { ok: false, message: `Export failed: ${(err as Error).message}` };
-        } finally {
-            await fs.rm(tmpDir, { recursive: true, force: true });
         }
-    }
 
-    const galleryDir = await createGalleryDir(outputDir, folderName);
-    const pdfPath = flat
-        ? path.join(outputDir, `${folderName}.pdf`)
-        : getPdfPath(galleryDir, folderName);
-    const cbzPath = flat
-        ? path.join(outputDir, `${folderName}.cbz`)
-        : getCbzPath(galleryDir, folderName);
-    const hasPdf = isNonEmptyFile(pdfPath);
-    const hasCbz = isNonEmptyFile(cbzPath);
-    const hasImages = (await getPageImages(galleryDir)).length >= totalPages;
+        if (saveInfo) {
+            await saveInfoJson(galleryDir, meta);
+        }
 
-    if ((!wantsImage || hasImages) && (!wantsPdf || hasPdf) && (!wantsCbz || hasCbz)) {
-        return { ok: true, message: `Already completed: ${folderName}` };
-    }
+        const pageImages = wantsPdf || wantsCbz ? await getPageImages(galleryDir) : [];
 
-    const coverDest = path.join(galleryDir, coverFilename);
-    if (!hasImages || !fsSync.existsSync(coverDest)) {
-        const { ok, successPages } = await downloadGalleryPages({
-            gallery,
-            galleryId,
-            mediaId,
-            targetDir: galleryDir,
-            concurrency,
-            coverDest,
-            coverExt,
-            title,
-            progress,
-            downloader,
-            signal,
-        });
-        if (signal?.aborted) {
+        if (wantsPdf && !hasPdf) {
+            await buildPdfFromImages(pageImages, pdfPath, { engine: pdfEngine });
+        }
+
+        if (wantsCbz && !hasCbz) {
+            await buildCbzFromImages(pageImages, cbzPath, saveInfo ? meta : undefined);
+        }
+
+        if (!wantsImage) {
+            await removePageImages(galleryDir);
+        }
+
+        const parts: string[] = [];
+        if (wantsImage) parts.push(`${totalPages} pages`);
+        if (wantsPdf) parts.push('PDF');
+        if (wantsCbz) parts.push('CBZ');
+        return { ok: true, message: `Saved ${parts.join(' + ')} -> ${folderName}` };
+    } catch (err) {
+        if (isAbortError(err) || signal?.aborted) {
             return { ok: false, message: 'Aborted by user' };
         }
-        if (!ok) {
-            return {
-                ok: false,
-                message: `Incomplete: ${successPages}/${totalPages} pages downloaded`,
-            };
-        }
+        return { ok: false, message: `Filesystem/export error: ${(err as Error).message}` };
     }
-
-    if (saveInfo) {
-        await saveInfoJson(galleryDir, meta);
-    }
-
-    const pageImages = wantsPdf || wantsCbz ? await getPageImages(galleryDir) : [];
-
-    if (wantsPdf && !hasPdf) {
-        try {
-            await buildPdfFromImages(pageImages, pdfPath, { engine: pdfEngine });
-        } catch (err) {
-            return { ok: false, message: `PDF export failed: ${(err as Error).message}` };
-        }
-    }
-
-    if (wantsCbz && !hasCbz) {
-        try {
-            await buildCbzFromImages(pageImages, cbzPath, saveInfo ? meta : undefined);
-        } catch (err) {
-            return { ok: false, message: `CBZ export failed: ${(err as Error).message}` };
-        }
-    }
-
-    if (!wantsImage) {
-        await removePageImages(galleryDir);
-    }
-
-    const parts: string[] = [];
-    if (wantsImage) parts.push(`${totalPages} pages`);
-    if (wantsPdf) parts.push('PDF');
-    if (wantsCbz) parts.push('CBZ');
-    return { ok: true, message: `Saved ${parts.join(' + ')} -> ${folderName}` };
 }

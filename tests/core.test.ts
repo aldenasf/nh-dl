@@ -34,7 +34,7 @@ import {
     resolveDoh,
     setDohCacheEntry,
 } from '../src/dns.js';
-import { ConcurrencyLimiter, downloadFile } from '../src/downloader.js';
+import { ConcurrencyLimiter, downloadFile, downloadGallery } from '../src/downloader.js';
 import {
     formatSummaryCard,
     type PromptAdapter,
@@ -2186,5 +2186,71 @@ describe('Failed codes persistence and merging', () => {
         } finally {
             console.log = origLog;
         }
+    });
+
+    it('isolates per-gallery filesystem errors so remaining batch items still succeed', async () => {
+        const root = await makeTmpDir();
+        const blockedOutput = path.join(root, 'not-a-directory');
+        await fs.writeFile(blockedOutput, 'file-blocking-mkdir');
+
+        const mockClient = new NHentaiClient({
+            maxRetries: 0,
+            httpGet: async () => ({
+                status: 200,
+                headers: {},
+                body: Buffer.from(
+                    JSON.stringify({
+                        id: 101,
+                        media_id: '555',
+                        title: { english: 'Blocked', japanese: '', pretty: 'Blocked' },
+                        pages: [],
+                        tags: [],
+                        num_pages: 0,
+                    }),
+                ),
+            }),
+        });
+
+        const singleRes = await downloadGallery({
+            galleryId: 101,
+            outputDir: blockedOutput,
+            client: mockClient,
+        });
+        assert.equal(singleRes.ok, false);
+        assert.match(singleRes.message, /Filesystem\/export error/);
+
+        // Within a batch, one gallery failing with a filesystem error does not abort subsequent items
+        const batchDir = await makeTmpDir();
+        // Pre-create a regular file with the exact folder name of gallery 101 to trigger EEXIST/ENOTDIR
+        await fs.writeFile(path.join(batchDir, '[101] Blocked'), 'blocking-file');
+
+        const g202 = path.join(batchDir, '[202] Second');
+        await fs.mkdir(g202, { recursive: true });
+        await fs.writeFile(path.join(g202, 'info.json'), JSON.stringify({ id: 202, pages: 1 }));
+        await fs.writeFile(path.join(g202, '001.jpg'), 'img');
+
+        const batchRes = await downloadCodesList(
+            [101, 202],
+            {
+                mode: 'download_file',
+                output: batchDir,
+                folderName: 'both',
+                formats: ['image'],
+                flat: false,
+                concurrency: 1,
+                saveInfo: true,
+            },
+            undefined,
+            {
+                client: mockClient,
+                manageWebServer: false,
+                manageSigInt: false,
+                suppressSummary: true,
+            },
+        );
+
+        assert.deepEqual(batchRes.failed, [101]);
+        assert.equal(batchRes.succeeded, 1);
+        assert.equal(await fs.readFile(path.join(batchDir, 'failed_codes.txt'), 'utf8'), '101\n');
     });
 });

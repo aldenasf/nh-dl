@@ -170,6 +170,7 @@ export async function downloadCodesList(
 
     progress.start();
     progress.setBatchProgress(0, total);
+    let keepWebOpen = false;
 
     try {
         for (let i = 0; i < total; i += 1) {
@@ -180,56 +181,63 @@ export async function downloadCodesList(
             const index = i + 1;
             const code = codes[i];
 
-            if (completedIds.has(code)) {
-                const entry = logBuffer.add(
-                    'skip',
-                    index,
-                    total,
-                    code,
-                    'already completed locally, skipping.',
-                );
-                progress.logLine(logBuffer.formatEntry(entry));
-                succeeded += 1;
-                skipped += 1;
-                resolvedIds.add(code);
-                progress.setBatchProgress(index, total);
-                runtimeOpts.onProgressUpdate?.({
-                    done: index,
-                    total,
-                    succeeded,
-                    skipped,
-                    failed,
-                    notAttempted,
-                });
-                continue;
-            }
-
-            const { ok, message } = await downloadGallery({
-                galleryId: code,
-                outputDir,
-                namingScheme: config.folderName,
-                concurrency: config.concurrency,
-                saveInfo: config.saveInfo,
-                outputFormats,
-                flat,
-                pdfEngine: config.pdfEngine,
-                client: apiClient,
-                progress: progress as ResizeAwareProgress,
-                signal,
-            });
-
-            if (ok) {
-                const entry = logBuffer.add('success', index, total, code, message);
-                progress.logLine(logBuffer.formatEntry(entry));
-                succeeded += 1;
-                resolvedIds.add(code);
-                const activeWeb = resolveWebServer();
-                if (activeWeb) {
-                    activeWeb.library.rescan();
-                    activeWeb.notifyLibraryUpdated();
+            try {
+                if (completedIds.has(code)) {
+                    const entry = logBuffer.add(
+                        'skip',
+                        index,
+                        total,
+                        code,
+                        'already completed locally, skipping.',
+                    );
+                    progress.logLine(logBuffer.formatEntry(entry));
+                    succeeded += 1;
+                    skipped += 1;
+                    resolvedIds.add(code);
+                    progress.setBatchProgress(index, total);
+                    runtimeOpts.onProgressUpdate?.({
+                        done: index,
+                        total,
+                        succeeded,
+                        skipped,
+                        failed,
+                        notAttempted,
+                    });
+                    continue;
                 }
-            } else {
-                const entry = logBuffer.add('error', index, total, code, message);
+
+                const { ok, message } = await downloadGallery({
+                    galleryId: code,
+                    outputDir,
+                    namingScheme: config.folderName,
+                    concurrency: config.concurrency,
+                    saveInfo: config.saveInfo,
+                    outputFormats,
+                    flat,
+                    pdfEngine: config.pdfEngine,
+                    client: apiClient,
+                    progress: progress as ResizeAwareProgress,
+                    signal,
+                });
+
+                if (ok) {
+                    const entry = logBuffer.add('success', index, total, code, message);
+                    progress.logLine(logBuffer.formatEntry(entry));
+                    succeeded += 1;
+                    resolvedIds.add(code);
+                    const activeWeb = resolveWebServer();
+                    if (activeWeb) {
+                        activeWeb.library.rescan();
+                        activeWeb.notifyLibraryUpdated();
+                    }
+                } else {
+                    const entry = logBuffer.add('error', index, total, code, message);
+                    progress.logLine(logBuffer.formatEntry(entry));
+                    failed.push(code);
+                }
+            } catch (err) {
+                const msg = (err as Error).message || String(err);
+                const entry = logBuffer.add('error', index, total, code, msg);
                 progress.logLine(logBuffer.formatEntry(entry));
                 failed.push(code);
             }
@@ -244,39 +252,42 @@ export async function downloadCodesList(
                 notAttempted,
             });
         }
-    } finally {
-        if (manageSigInt) {
-            process.removeListener('SIGINT', onSigInt);
-        }
+
         progress.stop();
-    }
 
-    const interrupted = signal.aborted;
-    const failedFile = await mergeFailedCodes(outputDir, failed, resolvedIds);
+        const interrupted = signal.aborted;
+        const suppressSummary =
+            typeof runtimeOpts.suppressSummary === 'function'
+                ? runtimeOpts.suppressSummary()
+                : Boolean(runtimeOpts.suppressSummary);
 
-    const suppressSummary =
-        typeof runtimeOpts.suppressSummary === 'function'
-            ? runtimeOpts.suppressSummary()
-            : Boolean(runtimeOpts.suppressSummary);
-
-    if (!suppressSummary) {
-        if (interrupted) {
-            printWarning('Download interrupted. Cleaned up in-flight temporary files.');
+        let failedFile: string | undefined;
+        try {
+            failedFile = await mergeFailedCodes(outputDir, failed, resolvedIds);
+        } catch (err) {
+            if (!suppressSummary) {
+                printWarning(`Could not write failed_codes.txt: ${(err as Error).message}`);
+            }
         }
 
-        printBatchSummary({
-            total,
-            succeeded,
-            skipped,
-            failed,
-            notAttempted,
-            outputDir,
-            failedFile,
-        });
-    }
+        if (!suppressSummary) {
+            if (interrupted) {
+                printWarning('Download interrupted. Cleaned up in-flight temporary files.');
+            }
 
-    if (manageWebServer) {
-        if (ownedWeb && !interrupted) {
+            printBatchSummary({
+                total,
+                succeeded,
+                skipped,
+                failed,
+                notAttempted,
+                outputDir,
+                failedFile,
+            });
+        }
+
+        if (manageWebServer && ownedWeb && !interrupted) {
+            keepWebOpen = true;
             printInfo('Batch finished. Web reader is still running (Press Ctrl+C to stop).');
             await new Promise<void>((resolve) => {
                 const shutdown = () => {
@@ -285,12 +296,18 @@ export async function downloadCodesList(
                 process.once('SIGINT', shutdown);
                 process.once('SIGTERM', shutdown);
             });
-        } else if (ownedWeb) {
-            await ownedWeb.close();
+        }
+
+        return { total, succeeded, skipped, failed, notAttempted, interrupted, failedFile };
+    } finally {
+        if (manageSigInt) {
+            process.removeListener('SIGINT', onSigInt);
+        }
+        progress.stop();
+        if (manageWebServer && ownedWeb && !keepWebOpen) {
+            await ownedWeb.close().catch(() => {});
         }
     }
-
-    return { total, succeeded, skipped, failed, notAttempted, interrupted, failedFile };
 }
 
 async function createAuthenticatedUser(
