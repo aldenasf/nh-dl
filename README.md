@@ -62,7 +62,16 @@ The interactive UI stays open across runs, letting you return to the menu (`Esc`
 
 ### `download [source...]` (default)
 
-Accepts gallery IDs, full URLs, comma-separated lists, or text files (one entry per line, `#` for inline or full-line comments; see `codes.txt.example`). Also accepts all [Shared Flags](#shared-flags).
+Accepts gallery IDs, full URLs, comma-separated lists, or text files (one entry per line, `#` for inline or full-line comments). Also accepts all [Shared Flags](#shared-flags).
+
+Example `codes.txt`:
+
+```txt
+# One code or URL per line, or comma-separated
+177013
+https://nhentai.net/g/228922/
+# 123456, 234567
+```
 
 ```bash
 nh-dl 177013
@@ -172,8 +181,41 @@ nh-dl setup --api-key YOUR_KEY --fast-pdf
 Credentials are resolved in the following order:
 
 1. CLI flags (`--api-key`, `--token`)
-2. Environment variables / `.env` (`NHENTAI_API_KEY`, `NHENTAI_TOKEN`, `NHENTAI_SESSION_ID`; see `.env.example`)
+2. Environment variables / `.env` (`NHENTAI_API_KEY`, `NHENTAI_TOKEN`, `NHENTAI_SESSION_ID`)
 3. Saved config in `~/.nh-dl/config.json` (via `nh-dl setup`)
+
+Example `.env`:
+
+```env
+# Authenticate using either your nhentai access token or API key
+NHENTAI_TOKEN=your_access_token_here
+# NHENTAI_API_KEY=your_api_key_here
+```
+
+### Getting Your API Key & Access Token
+
+You only need **one** of the two (`API Key` or `Access Token`) to use `nh-dl favorites`.
+
+#### Option 1: API Key (Recommended)
+
+1. Log in to your nhentai account in your browser.
+2. Open your account/API key settings page.
+3. Generate or copy your API key.
+
+![Getting your nhentai API key](https://raw.githubusercontent.com/aldenasf/nh-dl/main/docs/images/get-api-key.png)
+
+4. Save it with `nh-dl setup --api-key YOUR_KEY` (or pass `--api-key YOUR_KEY`).
+
+#### Option 2: Access Token
+
+1. Log in to your nhentai account in your browser.
+2. Open Developer Tools (`F12` or `Ctrl+Shift+I` / `Cmd+Option+I`).
+3. Go to the **Application** (Chrome/Edge) or **Storage** (Firefox) tab -> **Cookies** -> `https://nhentai.net`.
+4. Copy the value of the `access_token` cookie.
+
+![Getting your nhentai access token](https://raw.githubusercontent.com/aldenasf/nh-dl/main/docs/images/get-access-token.png)
+
+5. Save it with `nh-dl setup --token YOUR_TOKEN` (or set `NHENTAI_TOKEN` in `.env`).
 
 ### Local Files
 
@@ -186,6 +228,17 @@ Credentials are resolved in the following order:
 ## Web Reader Reference
 
 The local web reader provides a filterable library grid (with `PDF`/`CBZ` format badges and live auto-refresh via SSE during `--serve` downloads), Tags and Artists directories, a Random gallery picker, local bookmarks and reading progress, vertical strip and single-page reading modes, configurable image fit (`width`, `height`, `original`), zoom/scroll speed, and an image visibility toggle (`Show Images`, `Censor (Hover)`, `Fully Censor`). When exposed over LAN, changing the library folder and triggering rescans are restricted to local loopback clients, while bookmarks, reading progress, and preferences sync normally across connected devices.
+
+<details>
+<summary>Screenshots</summary>
+
+![Web reader library grid](https://raw.githubusercontent.com/aldenasf/nh-dl/main/docs/images/home-library.png)
+
+![Web reader gallery details](https://raw.githubusercontent.com/aldenasf/nh-dl/main/docs/images/gallery-details.png)
+
+![Web reader page view](https://raw.githubusercontent.com/aldenasf/nh-dl/main/docs/images/reader.png)
+
+</details>
 
 ### Search Syntax
 
