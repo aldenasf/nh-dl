@@ -32,7 +32,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - When a run is aborted, the remaining codes are pushed to `failed`, so the summary and `failed_codes.txt` count them as failures. Track them separately as "not attempted".
 - [x] **One gallery's filesystem error aborts the whole batch (`src/downloader.ts`, `downloadGallery`; `src/main.ts`, `downloadCodesList`)**
   - `createGalleryDir`, `getPageImages`, and `fs.mkdtemp` are not inside a try block, so an `EACCES` or full-disk error on one gallery rejects the promise. `downloadCodesList` has no per-item catch, and its `finally` does not close `ownedWeb`. In CLI mode the process exits and the web server goes down with it. In interactive mode the job ends with `errorMessage`, the rest of the queue is dropped, and no `failed_codes.txt` is written. Wrap each gallery in a try/catch that returns `{ ok: false, message }`.
-- [ ] **Web reader stop can leave the interactive menu stuck (`src/interactive.ts`, `watchServeView`)**
+- [x] **Web reader stop can leave the interactive menu stuck (`src/interactive.ts`, `watchServeView`)**
   - On Ctrl+C or `q`, the code calls `void stopSessionWebServer(session).then(() => { … resolve(); })` with no `.catch`. If `server.close()` fails, the promise never resolves and the menu hangs. Add a catch that still resolves.
 - [ ] **Re-attaching a download repeats log lines (`src/ui.ts`, `AttachableProgress`)**
   - `logLine` always appends to `bufferedLogs`, even while attached and already on screen. `attach()` replays the last 10 lines, so lines shown just before a detach appear twice. Track the last line shown, or only buffer lines while detached.

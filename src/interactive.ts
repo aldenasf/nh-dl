@@ -571,8 +571,7 @@ async function ensureWebServer(
         if (sameDir) {
             return session.webServer;
         }
-        await session.webServer.close();
-        session.webServer = null;
+        await stopSessionWebServer(session).catch(() => {});
     }
 
     const server = await startWebFn({
@@ -596,8 +595,9 @@ async function ensureWebServer(
 
 async function stopSessionWebServer(session: InteractiveSession): Promise<void> {
     if (!session.webServer) return;
-    await session.webServer.close();
+    const srv = session.webServer;
     session.webServer = null;
+    await srv.close();
 }
 
 export async function watchDownloadView(
@@ -733,10 +733,18 @@ export async function watchServeView(
             if ((key.ctrl && key.name === 'c') || (!key.ctrl && !key.meta && key.name === 'q')) {
                 closing = true;
                 listener.stop();
-                void stopSessionWebServer(session).then(() => {
-                    printWarning('Web reader stopped.');
-                    resolve();
-                });
+                void stopSessionWebServer(session)
+                    .then(() => {
+                        printWarning('Web reader stopped.');
+                    })
+                    .catch((err: unknown) => {
+                        printWarning(
+                            `Web reader stopped with error: ${(err as Error).message || String(err)}`,
+                        );
+                    })
+                    .finally(() => {
+                        resolve();
+                    });
             }
         }, stdin);
         listener.start();
@@ -975,7 +983,7 @@ export async function runInteractiveSession(
                 session.activeDownload.abortController.abort();
                 await session.activeDownload.promise;
             }
-            await stopSessionWebServer(session);
+            await stopSessionWebServer(session).catch(() => {});
             clack.outro(ACCENT('Goodbye.'));
             return;
         }
@@ -998,8 +1006,14 @@ export async function runInteractiveSession(
         }
 
         if (choice === 'stop_serve') {
-            await stopSessionWebServer(session);
-            clack.log.info('Web UI server stopped.');
+            try {
+                await stopSessionWebServer(session);
+                clack.log.info('Web UI server stopped.');
+            } catch (err) {
+                clack.log.warn(
+                    `Web UI server stopped with error: ${(err as Error).message || String(err)}`,
+                );
+            }
             continue;
         }
 

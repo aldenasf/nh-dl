@@ -37,10 +37,12 @@ import {
 import { ConcurrencyLimiter, downloadFile, downloadGallery } from '../src/downloader.js';
 import {
     formatSummaryCard,
+    type InteractiveSession,
     type PromptAdapter,
     promptFavoritesConfig,
     promptWebReaderOptions,
     runInteractiveSession,
+    watchServeView,
 } from '../src/interactive.js';
 import { type DownloadJob, downloadCodesList, mergeFailedCodes } from '../src/main.js';
 import { buildPdfFromImages, resetPdfEngineCache, resolvePdfEngine } from '../src/pdf.js';
@@ -2074,6 +2076,41 @@ describe('Interactive session menu navigation', () => {
         assert.ok(activeMenuValues.includes('serve'));
         assert.ok(activeMenuValues.includes('view_download'));
         assert.ok(activeMenuValues.includes('cancel_download'));
+    });
+
+    it('resolves watchServeView and returns to menu even if webServer.close() rejects', async () => {
+        const stdin = new PassThrough();
+        let closeAttempts = 0;
+
+        const session: InteractiveSession = {
+            activeDownload: null,
+            webServer: {
+                server: {} as never,
+                library: {
+                    outputDir: './downloads',
+                    entries: new Map(),
+                    rescan: () => 0,
+                } as never,
+                notifyLibraryUpdated: () => {},
+                close: async () => {
+                    closeAttempts += 1;
+                    throw new Error('Server is not running');
+                },
+            },
+            webConfig: {
+                outputDir: './downloads',
+                port: 17013,
+                expose: false,
+            },
+            lastCompletedNotice: null,
+        };
+
+        const viewPromise = watchServeView(session, stdin, false);
+        setTimeout(() => stdin.write('q'), 15);
+        await viewPromise;
+
+        assert.equal(closeAttempts, 1);
+        assert.equal(session.webServer, null);
     });
 });
 
