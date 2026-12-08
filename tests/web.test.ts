@@ -364,7 +364,7 @@ describe('Web server HTTP API and security', () => {
         const dirRes = await fetch(`${base}/api/library-dir`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: root }),
+            body: JSON.stringify({ path: downloadsDir }),
         });
         assert.equal(dirRes.status, 403);
 
@@ -376,6 +376,8 @@ describe('Web server HTTP API and security', () => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ toggle_bookmark: '101' }),
         });
-        assert.equal(patchRes.status, 403);
+        assert.equal(patchRes.status, 200);
+        const updated = (await patchRes.json()) as { bookmarks: string[] };
+        assert.deepEqual(updated.bookmarks, ['101']);
     });
 });

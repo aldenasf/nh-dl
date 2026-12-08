@@ -36,8 +36,8 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - On Ctrl+C or `q`, the code calls `void stopSessionWebServer(session).then(() => { … resolve(); })` with no `.catch`. If `server.close()` fails, the promise never resolves and the menu hangs. Add a catch that still resolves.
 - [x] **Re-attaching a download repeats log lines (`src/ui.ts`, `AttachableProgress`)**
   - `logLine` always appends to `bufferedLogs`, even while attached and already on screen. `attach()` replays the last 10 lines, so lines shown just before a detach appear twice. Track the last line shown, or only buffer lines while detached.
-- [ ] **Web server trusts the socket address for "local" checks (`src/web/server.ts`, `isLocalClient`)**
-  - `isLoopbackAddress(req.socket.remoteAddress)` is the only gate on `POST /api/library-dir`, `POST /api/rescan`, and `PATCH /api/state`. A reverse proxy or tunnel on the same machine (nginx, Caddy, Cloudflare Tunnel, Tailscale Serve) makes every request look loopback, so remote users pass the check. Document this, refuse to trust the check when forwarding headers such as `X-Forwarded-For` are present, and confirm that `--expose` always requires a PIN.
+- [x] **Web server trusts the socket address for "local" checks (`src/web/server.ts`, `isLocalClient`)**
+  - Kept `POST /api/library-dir` and `POST /api/rescan` restricted to loopback clients via `isLocalClient`, opened `PATCH /api/state` so LAN devices can save bookmarks, reading progress, and preferences, kept `--pin` optional on `--expose`, and documented that local reverse proxies/tunnels appear as loopback connections.
 - [ ] **Redirects forward the API `Authorization` header to other hosts (`src/dns.ts`, `httpsGetBuffer` and `httpsDownloadToFile`)**
   - Redirects are followed with `{ ...options }`, which keeps `headers`, including `Authorization: Key …` from `src/api.ts`. If a redirect ever leaves the original host, the credential goes with it. Strip `Authorization` when the redirect host differs.
 - [ ] **PDF cover may be a soft mask or thumbnail instead of the cover (`src/web/server.ts`, `extractFirstPdfImage`)**

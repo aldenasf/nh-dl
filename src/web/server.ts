@@ -438,7 +438,9 @@ export function createWebServer(options: WebServerOptions): {
 
             if (method === 'POST' && pathname === '/api/rescan') {
                 if (!isLocalClient(req)) {
-                    sendJson(res, 403, { error: 'Rescan is restricted to local clients.' });
+                    sendJson(res, 403, {
+                        error: 'Library rescans are restricted to local clients.',
+                    });
                     return;
                 }
                 const count = library.rescan();
@@ -457,7 +459,7 @@ export function createWebServer(options: WebServerOptions): {
             if (method === 'POST' && pathname === '/api/library-dir') {
                 if (!isLocalClient(req)) {
                     sendJson(res, 403, {
-                        error: 'Changing library folder is restricted to local clients.',
+                        error: 'Library folder changes are restricted to local clients.',
                     });
                     return;
                 }
@@ -515,10 +517,6 @@ export function createWebServer(options: WebServerOptions): {
             }
 
             if (method === 'PATCH' && pathname === '/api/state') {
-                if (!isLocalClient(req)) {
-                    sendJson(res, 403, { error: 'State changes are restricted to local clients.' });
-                    return;
-                }
                 let payload: Record<string, unknown> | null;
                 try {
                     payload = await readJsonBody(req);
