@@ -40,8 +40,9 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - Kept `POST /api/library-dir` and `POST /api/rescan` restricted to loopback clients via `isLocalClient`, opened `PATCH /api/state` so LAN devices can save bookmarks, reading progress, and preferences, kept `--pin` optional on `--expose`, and documented that local reverse proxies/tunnels appear as loopback connections.
 - [x] **Redirects forward the API `Authorization` header to other hosts (`src/dns.ts`, `httpsGetBuffer` and `httpsDownloadToFile`)**
   - Redirects are followed with `{ ...options }`, which keeps `headers`, including `Authorization: Key …` from `src/api.ts`. If a redirect ever leaves the original host, the credential goes with it. Strip `Authorization` when the redirect host differs.
-- [ ] **PDF cover may be a soft mask or thumbnail instead of the cover (`src/web/server.ts`, `extractFirstPdfImage`)**
-  - The function returns the first image XObject it finds, which can be an `/SMask` alpha channel or a small thumbnail. Skip images with `/SMask` or `/ImageMask`, prefer the largest `Width × Height`, and wrap each image in its own try so one bad stream doesn't stop the search.
+- [x] ~~**PDF cover may be a soft mask or thumbnail instead of the cover (`src/web/server.ts`, `extractFirstPdfImage`)**~~
+  - ~~The function returns the first image XObject it finds, which can be an `/SMask` alpha channel or a small thumbnail. Skip images with `/SMask` or `/ImageMask`, prefer the largest `Width × Height`, and wrap each image in its own try so one bad stream doesn't stop the search.~~
+  - Unnecessary: nhentai galleries always place the cover first, and sorting by pixel area risks selecting an interior double-page spread instead.
 - [ ] `timingSafeMatch` leaks PIN length (`src/web/server.ts`)
   - It returns early on length mismatch. Hash both values (e.g., SHA-256) before comparing.
 
