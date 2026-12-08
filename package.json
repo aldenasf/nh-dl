@@ -4,7 +4,7 @@
     "description": "Cross-platform CLI batch downloader and local offline web reader for nhentai galleries",
     "type": "module",
     "bin": {
-        "nh-dl": "./dist/bin/cli.js"
+        "nh-dl": "dist/bin/cli.js"
     },
     "files": [
         "dist/",
