@@ -43,7 +43,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 - [x] ~~**PDF cover may be a soft mask or thumbnail instead of the cover (`src/web/server.ts`, `extractFirstPdfImage`)**~~
   - ~~The function returns the first image XObject it finds, which can be an `/SMask` alpha channel or a small thumbnail. Skip images with `/SMask` or `/ImageMask`, prefer the largest `Width × Height`, and wrap each image in its own try so one bad stream doesn't stop the search.~~
   - Unnecessary: nhentai galleries always place the cover first, and sorting by pixel area risks selecting an interior double-page spread instead.
-- [ ] `timingSafeMatch` leaks PIN length (`src/web/server.ts`)
+- [x] `timingSafeMatch` leaks PIN length (`src/web/server.ts`)
   - It returns early on length mismatch. Hash both values (e.g., SHA-256) before comparing.
 
 ## Security & LAN Exposure

@@ -251,11 +251,10 @@ export interface WebServerOptions {
     isLocalClient?: (req: http.IncomingMessage) => boolean;
 }
 
-function timingSafeMatch(a: string, b: string): boolean {
-    const bufA = Buffer.from(a, 'utf8');
-    const bufB = Buffer.from(b, 'utf8');
-    if (bufA.length !== bufB.length) return false;
-    return crypto.timingSafeEqual(bufA, bufB);
+export function timingSafeMatch(a: string, b: string): boolean {
+    const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
+    const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
+    return crypto.timingSafeEqual(hashA, hashB);
 }
 
 function isAuthorized(req: http.IncomingMessage, pin: string, sessionToken: string): boolean {

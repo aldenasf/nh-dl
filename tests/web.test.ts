@@ -9,7 +9,7 @@ import { encode as encodePng } from 'fast-png';
 import { PDFDocument } from 'pdf-lib';
 import { buildCbzFromImages } from '../src/cbz.js';
 import { LibraryIndex } from '../src/web/library.js';
-import { createWebServer, isLoopbackAddress } from '../src/web/server.js';
+import { createWebServer, isLoopbackAddress, timingSafeMatch } from '../src/web/server.js';
 import { loadWebState, updateWebState } from '../src/web/state.js';
 
 const tempDirs: string[] = [];
@@ -285,6 +285,12 @@ describe('Web server HTTP API and security', () => {
     });
 
     it('enforces PIN via in-page /api/auth cookie and Basic Auth', async () => {
+        assert.equal(timingSafeMatch('1234', '1234'), true);
+        assert.equal(timingSafeMatch('1234', '1235'), false);
+        assert.equal(timingSafeMatch('1234', '12345678'), false);
+        assert.equal(timingSafeMatch('', '1234'), false);
+        assert.equal(timingSafeMatch('', ''), true);
+
         const root = await makeTmpDir();
         const { server } = createWebServer({
             outputDir: path.join(root, 'downloads'),
@@ -310,6 +316,13 @@ describe('Web server HTTP API and security', () => {
             body: JSON.stringify({ pin: '9999' }),
         });
         assert.equal(badPin.status, 401);
+
+        const wrongLenPin = await fetch(`${base}/api/auth`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin: '12345678' }),
+        });
+        assert.equal(wrongLenPin.status, 401);
 
         const goodPin = await fetch(`${base}/api/auth`, {
             method: 'POST',
