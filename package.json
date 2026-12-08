@@ -43,8 +43,8 @@
         "check:write": "biome check --write .",
         "format": "biome format --write .",
         "test": "pnpm run build && tsc -p tsconfig.test.json && node scripts/copy-assets.mjs .test-dist && node --test \".test-dist/tests/*.test.js\"",
-        "prepublishOnly": "pnpm run lint && pnpm test",
-        "aio": "pnpm build && pnpm check && pnpm test",
+        "prepublishOnly": "pnpm check && pnpm test",
+        "aio": "pnpm check && pnpm test",
         "repomix": "repomix ."
     },
     "dependencies": {
