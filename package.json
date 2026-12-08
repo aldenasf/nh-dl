@@ -31,7 +31,8 @@
         "format": "biome format --write .",
         "test": "pnpm run build && tsc -p tsconfig.test.json && node scripts/copy-assets.mjs .test-dist && node --test \".test-dist/tests/*.test.js\"",
         "prepublishOnly": "pnpm run lint && pnpm test",
-        "aio": "pnpm build && pnpm check && pnpm test"
+        "aio": "pnpm build && pnpm check && pnpm test",
+        "repomix": "repomix ."
     },
     "dependencies": {
         "@clack/prompts": "^1.9.0",
@@ -48,6 +49,7 @@
         "@biomejs/biome": "^2.4.0",
         "@types/cli-progress": "^3.11.6",
         "@types/node": "^22.15.0",
+        "repomix": "^1.19.0",
         "tsx": "^4.23.15",
         "typescript": "^5.9.3"
     }
