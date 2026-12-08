@@ -11,13 +11,13 @@ Guidance for coding agents working in the `nh-dl` repository.
 Run these before finishing any change:
 
 ```bash
-npm run lint     # Biome lint + format check (excludes src/web/static)
-npm run format   # Auto-format with Biome
-npm run build    # Compile TypeScript to dist/ and copy src/web/static assets
-npm test         # Build, compile tests to .test-dist/, copy static assets, run node:test
+pnpm run lint     # Biome lint + format check (excludes src/web/static)
+pnpm run format   # Auto-format with Biome
+pnpm run build    # Compile TypeScript to dist/ and copy src/web/static assets
+pnpm test         # Build, compile tests to .test-dist/, copy static assets, run node:test
 ```
 
-`prepublishOnly` runs `npm run lint && npm test`.
+`prepublishOnly` runs `pnpm run lint && pnpm test`.
 
 ## Repository Layout
 

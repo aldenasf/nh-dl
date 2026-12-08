@@ -220,11 +220,11 @@ The web reader search bar supports space-separated terms, `-` negation, autocomp
 ## Development
 
 ```bash
-npm install
-npm run lint
-npm run format
-npm run build
-npm test
+pnpm install
+pnpm run lint
+pnpm run format
+pnpm run build
+pnpm test
 ```
 
 ## License
