@@ -120,7 +120,7 @@ nh-dl serve --expose --pin 1234
 | `-o, --output <dir>` | Library directory (default: `./downloads`) |
 | `--port <port>` | Server port (default: `17013`) |
 | `--host <addr>` | Bind address (default: `127.0.0.1`) |
-| `--expose` | Bind `0.0.0.0` to expose the reader over your local network (read-only for remote clients) |
+| `--expose` | Bind `0.0.0.0` to expose the reader over your local network (library folder changes and rescans stay local-only) |
 | `--pin <pin>` | Require a PIN/password to access the web reader |
 | `--auth <pin>` | Alias for `--pin` |
 
@@ -185,7 +185,7 @@ Credentials are resolved in the following order:
 
 ## Web Reader Reference
 
-The local web reader provides a filterable library grid (with `PDF`/`CBZ` format badges and live auto-refresh via SSE during `--serve` downloads), Tags and Artists directories, a Random gallery picker, local bookmarks and reading progress, vertical strip and single-page reading modes, configurable image fit (`width`, `height`, `original`), zoom/scroll speed, and an image visibility toggle (`Show Images`, `Censor (Hover)`, `Fully Censor`). When exposed over LAN, mutating actions (changing the library folder, rescanning, and saving server state) are restricted to local loopback clients.
+The local web reader provides a filterable library grid (with `PDF`/`CBZ` format badges and live auto-refresh via SSE during `--serve` downloads), Tags and Artists directories, a Random gallery picker, local bookmarks and reading progress, vertical strip and single-page reading modes, configurable image fit (`width`, `height`, `original`), zoom/scroll speed, and an image visibility toggle (`Show Images`, `Censor (Hover)`, `Fully Censor`). When exposed over LAN, changing the library folder and triggering rescans are restricted to local loopback clients, while bookmarks, reading progress, and preferences sync normally across connected devices.
 
 ### Search Syntax
 

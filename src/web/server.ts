@@ -873,7 +873,7 @@ export async function startWebServer(params: {
     const isLocalOnly = host === '127.0.0.1' || host === 'localhost' || host === '::1';
     if (!isLocalOnly) {
         printWarning(
-            `Web reader is exposed on ${chalk.bold(`${host}:${port}`)}. Anyone on your network can view your library (read-only).`,
+            `Web reader is exposed on ${chalk.bold(`${host}:${port}`)}. Anyone on your network can view your library and sync reader state (folder management stays local-only).`,
         );
         printSuccess(`Local URL: ${chalk.bold.underline(`http://127.0.0.1:${port}`)}`);
         for (const ip of getLanAddresses()) {
