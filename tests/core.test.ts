@@ -1958,6 +1958,7 @@ describe('Interactive session menu navigation', () => {
                     failed: [],
                     interrupted: false,
                     promise: Promise.resolve(),
+                    notAttempted: [],
                 };
                 job.promise = new Promise<void>((resolve) => {
                     finishJob = () => {
@@ -2048,6 +2049,7 @@ describe('Interactive session menu navigation', () => {
                     failed: [],
                     interrupted: false,
                     promise: Promise.resolve(),
+                    notAttempted: [],
                 };
                 activeJob = job;
                 job.promise = new Promise<void>((resolve) => {
@@ -2125,5 +2127,64 @@ describe('Failed codes persistence and merging', () => {
         const afterAllResolved = await mergeFailedCodes(outDir, [], [202, 303]);
         assert.equal(afterAllResolved, undefined);
         assert.equal(fsSync.existsSync(failedPath), false);
+    });
+
+    it('tracks unattempted codes separately on abort without writing them to failed_codes.txt', async () => {
+        const outDir = await makeTmpDir();
+        const ac = new AbortController();
+
+        const g101 = path.join(outDir, '[101] First');
+        await fs.mkdir(g101, { recursive: true });
+        await fs.writeFile(path.join(g101, 'info.json'), JSON.stringify({ id: 101, pages: 1 }));
+        await fs.writeFile(path.join(g101, '001.jpg'), 'img');
+
+        const logs: string[] = [];
+        const origLog = console.log;
+        console.log = (...args: unknown[]) => {
+            logs.push(args.map(String).join(' '));
+        };
+
+        try {
+            const res = await downloadCodesList(
+                [101, 202, 303],
+                {
+                    mode: 'download_file',
+                    output: outDir,
+                    folderName: 'both',
+                    formats: ['image'],
+                    flat: false,
+                    concurrency: 1,
+                    saveInfo: true,
+                },
+                undefined,
+                {
+                    signal: ac.signal,
+                    manageWebServer: false,
+                    manageSigInt: false,
+                    onProgressUpdate: (stats) => {
+                        if (stats.done === 1) {
+                            ac.abort();
+                        }
+                    },
+                },
+            );
+
+            assert.equal(res.interrupted, true);
+            assert.equal(res.succeeded, 1);
+            assert.deepEqual(res.failed, []);
+            assert.deepEqual(res.notAttempted, [202, 303]);
+            assert.equal(res.failedFile, undefined);
+            assert.equal(fsSync.existsSync(path.join(outDir, 'failed_codes.txt')), false);
+            assert.equal(
+                logs.some((l) => l.includes('Not attempted') && l.includes('2')),
+                true,
+            );
+            assert.equal(
+                logs.some((l) => l.includes('Failed')),
+                false,
+            );
+        } finally {
+            console.log = origLog;
+        }
     });
 });

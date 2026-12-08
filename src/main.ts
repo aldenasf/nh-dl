@@ -48,6 +48,7 @@ export interface DownloadRuntimeOptions {
         succeeded: number;
         skipped: number;
         failed: number[];
+        notAttempted: number[];
     }) => void;
 }
 
@@ -109,6 +110,7 @@ export async function downloadCodesList(
     succeeded: number;
     skipped: number;
     failed: number[];
+    notAttempted: number[];
     interrupted: boolean;
     failedFile?: string;
 }> {
@@ -151,6 +153,7 @@ export async function downloadCodesList(
     let succeeded = 0;
     let skipped = 0;
     const failed: number[] = [];
+    const notAttempted: number[] = [];
     const resolvedIds = new Set<number>();
     const internalAbort = new AbortController();
     const signal = runtimeOpts.signal ?? internalAbort.signal;
@@ -171,7 +174,7 @@ export async function downloadCodesList(
     try {
         for (let i = 0; i < total; i += 1) {
             if (signal.aborted) {
-                failed.push(codes[i]);
+                notAttempted.push(codes[i]);
                 continue;
             }
             const index = i + 1;
@@ -190,7 +193,14 @@ export async function downloadCodesList(
                 skipped += 1;
                 resolvedIds.add(code);
                 progress.setBatchProgress(index, total);
-                runtimeOpts.onProgressUpdate?.({ done: index, total, succeeded, skipped, failed });
+                runtimeOpts.onProgressUpdate?.({
+                    done: index,
+                    total,
+                    succeeded,
+                    skipped,
+                    failed,
+                    notAttempted,
+                });
                 continue;
             }
 
@@ -225,7 +235,14 @@ export async function downloadCodesList(
             }
 
             progress.setBatchProgress(index, total);
-            runtimeOpts.onProgressUpdate?.({ done: index, total, succeeded, skipped, failed });
+            runtimeOpts.onProgressUpdate?.({
+                done: index,
+                total,
+                succeeded,
+                skipped,
+                failed,
+                notAttempted,
+            });
         }
     } finally {
         if (manageSigInt) {
@@ -252,6 +269,7 @@ export async function downloadCodesList(
             succeeded,
             skipped,
             failed,
+            notAttempted,
             outputDir,
             failedFile,
         });
@@ -272,7 +290,7 @@ export async function downloadCodesList(
         }
     }
 
-    return { total, succeeded, skipped, failed, interrupted, failedFile };
+    return { total, succeeded, skipped, failed, notAttempted, interrupted, failedFile };
 }
 
 async function createAuthenticatedUser(
@@ -495,6 +513,7 @@ export interface DownloadJob {
     succeeded: number;
     skipped: number;
     failed: number[];
+    notAttempted: number[];
     interrupted: boolean;
     errorMessage?: string;
     promise: Promise<void>;
@@ -518,6 +537,7 @@ export function startDownloadJob(
         succeeded: 0,
         skipped: 0,
         failed: [],
+        notAttempted: [],
         interrupted: false,
         promise: Promise.resolve(),
     };
@@ -623,6 +643,7 @@ export function startDownloadJob(
                     job.succeeded = stats.succeeded;
                     job.skipped = stats.skipped;
                     job.failed = [...stats.failed];
+                    job.notAttempted = [...stats.notAttempted];
                 },
             });
 
@@ -630,6 +651,7 @@ export function startDownloadJob(
             job.succeeded = result.succeeded;
             job.skipped = result.skipped;
             job.failed = result.failed;
+            job.notAttempted = result.notAttempted;
             job.interrupted = result.interrupted;
             job.phase = 'finished';
         } catch (err) {

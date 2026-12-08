@@ -817,8 +817,12 @@ export async function runInteractiveSession(
                             `Background download failed: ${finishedJob.errorMessage}`,
                         );
                     } else if (finishedJob.interrupted) {
+                        const detail =
+                            finishedJob.notAttempted.length > 0
+                                ? ` (${finishedJob.succeeded}/${finishedJob.total} succeeded, ${finishedJob.notAttempted.length} not attempted)`
+                                : '';
                         session.lastCompletedNotice = chalk.yellow(
-                            'Background download was aborted.',
+                            `Background download was aborted${detail}.`,
                         );
                     } else {
                         session.lastCompletedNotice = chalk.green(

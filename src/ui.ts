@@ -282,10 +282,11 @@ export function printBatchSummary(params: {
     succeeded: number;
     skipped: number;
     failed: number[];
+    notAttempted?: number[];
     outputDir: string;
     failedFile?: string;
 }): void {
-    const { total, succeeded, skipped, failed, outputDir, failedFile } = params;
+    const { total, succeeded, skipped, failed, notAttempted = [], outputDir, failedFile } = params;
     const downloaded = succeeded - skipped;
 
     printRule('Summary');
@@ -294,6 +295,11 @@ export function printBatchSummary(params: {
     console.log(`  ${chalk.dim('Skipped (local)  ')} ${chalk.cyan.bold(String(skipped))}`);
     if (failed.length > 0) {
         console.log(`  ${chalk.dim('Failed           ')} ${chalk.bold.red(String(failed.length))}`);
+    }
+    if (notAttempted.length > 0) {
+        console.log(
+            `  ${chalk.dim('Not attempted    ')} ${chalk.yellow.bold(String(notAttempted.length))}`,
+        );
     }
     console.log(`  ${chalk.dim('Output           ')} ${path.resolve(outputDir)}`);
     if (failedFile) {
