@@ -120,12 +120,19 @@ export interface HttpResponseResult {
     body: Buffer;
 }
 
+export type HttpRequestFn = (
+    url: string,
+    options: https.RequestOptions,
+    callback: (res: http.IncomingMessage) => void,
+) => http.ClientRequest;
+
 export interface RequestOptions {
     headers?: Record<string, string>;
     timeoutMs?: number;
     lookup?: net.LookupFunction;
     maxRedirects?: number;
     signal?: AbortSignal;
+    get?: HttpRequestFn;
 }
 
 const defaultLookup = createDohLookup();
@@ -229,6 +236,7 @@ export async function httpsDownloadToFile(
         lookup = defaultLookup,
         maxRedirects = 3,
         signal,
+        get = https.get,
     } = options;
     const tmpPath = `${destPath}.tmp`;
 
@@ -248,18 +256,33 @@ export async function httpsDownloadToFile(
             }
         };
 
+        const clearIdleTimer = () => {
+            if (overallTimer) {
+                clearTimeout(overallTimer);
+                overallTimer = null;
+            }
+        };
+
         const finish = (result: {
             status: 'ok' | 'not_found' | 'retry' | 'aborted';
             bytes: number;
         }) => {
             if (settled) return;
             settled = true;
-            if (overallTimer) {
-                clearTimeout(overallTimer);
-                overallTimer = null;
-            }
+            clearIdleTimer();
             signal?.removeEventListener('abort', onAbort);
             resolve(result);
+        };
+
+        const resetIdleTimer = () => {
+            if (settled) return;
+            clearIdleTimer();
+            overallTimer = setTimeout(() => {
+                req?.destroy();
+                activeOut?.destroy();
+                cleanupTmp();
+                finish({ status: 'retry', bytes: 0 });
+            }, timeoutMs);
         };
 
         const onAbort = () => {
@@ -271,7 +294,7 @@ export async function httpsDownloadToFile(
 
         signal?.addEventListener('abort', onAbort, { once: true });
 
-        req = https.get(
+        const request = get(
             url,
             {
                 headers,
@@ -283,6 +306,8 @@ export async function httpsDownloadToFile(
                 const location = res.headers.location;
                 if (location && status >= 300 && status < 400 && maxRedirects > 0) {
                     res.resume();
+                    clearIdleTimer();
+                    signal?.removeEventListener('abort', onAbort);
                     const nextUrl = new URL(location, url).toString();
                     void httpsDownloadToFile(nextUrl, destPath, {
                         ...options,
@@ -303,15 +328,18 @@ export async function httpsDownloadToFile(
                     return;
                 }
 
+                resetIdleTimer();
                 let bytes = 0;
                 const out = fsSync.createWriteStream(tmpPath);
                 activeOut = out;
                 res.on('data', (chunk: Buffer) => {
                     bytes += chunk.length;
+                    resetIdleTimer();
                 });
                 res.pipe(out);
 
                 out.on('finish', () => {
+                    clearIdleTimer();
                     out.close(() => {
                         void fs
                             .rename(tmpPath, destPath)
@@ -337,19 +365,16 @@ export async function httpsDownloadToFile(
                 out.on('error', onErr);
             },
         );
+        req = request;
 
-        overallTimer = setTimeout(() => {
-            req?.destroy();
-            cleanupTmp();
-            finish({ status: 'retry', bytes: 0 });
-        }, timeoutMs);
+        resetIdleTimer();
 
-        req.on('timeout', () => {
-            req?.destroy();
+        request.on('timeout', () => {
+            request.destroy();
             cleanupTmp();
             finish({ status: 'retry', bytes: 0 });
         });
-        req.on('error', () => {
+        request.on('error', () => {
             cleanupTmp();
             finish({ status: 'retry', bytes: 0 });
         });

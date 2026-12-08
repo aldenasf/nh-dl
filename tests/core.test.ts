@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import type http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -23,7 +26,14 @@ import {
 } from '../src/api.js';
 import { buildCbzFromImages } from '../src/cbz.js';
 import { getArgs, parseCodes, parseCodesSources, parseCodesText } from '../src/cli.js';
-import { clearDohCache, isNhentaiHost, resolveDoh, setDohCacheEntry } from '../src/dns.js';
+import {
+    clearDohCache,
+    type HttpRequestFn,
+    httpsDownloadToFile,
+    isNhentaiHost,
+    resolveDoh,
+    setDohCacheEntry,
+} from '../src/dns.js';
 import { ConcurrencyLimiter, downloadFile } from '../src/downloader.js';
 import {
     formatSummaryCard,
@@ -365,6 +375,94 @@ describe('DoH host matching and cache', () => {
 
         setDohCacheEntry('i2.nhentai.net', '104.18.1.1');
         assert.equal(await resolveDoh('i2.nhentai.net'), '104.18.1.1');
+    });
+});
+
+describe('httpsDownloadToFile idle timeout', () => {
+    it('keeps slow but progressing downloads alive past timeoutMs and aborts stalled streams', async () => {
+        const dir = await makeTmpDir();
+        const slowDest = path.join(dir, 'slow.jpg');
+
+        const slowGet: HttpRequestFn = (_url, _opts, cb) => {
+            const req = new EventEmitter() as http.ClientRequest;
+            req.destroy = (() => req) as typeof req.destroy;
+
+            queueMicrotask(() => {
+                const res = new EventEmitter() as http.IncomingMessage;
+                res.statusCode = 200;
+                res.headers = {};
+                res.complete = false;
+                res.resume = (() => res) as typeof res.resume;
+                res.pipe = ((out: NodeJS.WritableStream) => {
+                    res.on('data', (chunk: Buffer) => out.write(chunk));
+                    res.on('end', () => out.end());
+                    return out;
+                }) as typeof res.pipe;
+                cb(res);
+
+                let count = 0;
+                const interval = setInterval(() => {
+                    count += 1;
+                    res.emit('data', Buffer.from(`chunk-${count};`));
+                    if (count === 4) {
+                        clearInterval(interval);
+                        res.complete = true;
+                        res.emit('end');
+                    }
+                }, 25);
+            });
+
+            return req;
+        };
+
+        const okRes = await httpsDownloadToFile(
+            'https://i.nhentai.net/galleries/1/1.jpg',
+            slowDest,
+            {
+                timeoutMs: 55,
+                get: slowGet,
+            },
+        );
+        assert.equal(okRes.status, 'ok');
+        assert.equal(await fs.readFile(slowDest, 'utf8'), 'chunk-1;chunk-2;chunk-3;chunk-4;');
+
+        const stallDest = path.join(dir, 'stall.jpg');
+        let stallTimer: ReturnType<typeof setTimeout> | null = null;
+        const stallGet: HttpRequestFn = (_url, _opts, cb) => {
+            const req = new EventEmitter() as http.ClientRequest;
+            req.destroy = (() => {
+                if (stallTimer) clearTimeout(stallTimer);
+                return req;
+            }) as typeof req.destroy;
+
+            queueMicrotask(() => {
+                const res = new EventEmitter() as http.IncomingMessage;
+                res.statusCode = 200;
+                res.headers = {};
+                res.complete = false;
+                res.resume = (() => res) as typeof res.resume;
+                res.pipe = ((out: NodeJS.WritableStream) => {
+                    res.on('data', (chunk: Buffer) => out.write(chunk));
+                    return out;
+                }) as typeof res.pipe;
+                cb(res);
+                res.emit('data', Buffer.from('partial'));
+                stallTimer = setTimeout(() => {}, 5000);
+            });
+
+            return req;
+        };
+
+        const stallRes = await httpsDownloadToFile(
+            'https://i.nhentai.net/galleries/1/2.jpg',
+            stallDest,
+            {
+                timeoutMs: 45,
+                get: stallGet,
+            },
+        );
+        assert.equal(stallRes.status, 'retry');
+        assert.equal(fsSync.existsSync(`${stallDest}.tmp`), false);
     });
 });
 
