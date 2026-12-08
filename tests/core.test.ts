@@ -6,7 +6,7 @@ import type http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import type {
     ConfirmOptions,
     MultiSelectOptions,
@@ -158,7 +158,26 @@ const INTERACTIVE_STATE: CliState = {
     concurrency: 5,
 };
 
+const ENV_KEYS = ['NHENTAI_API_KEY', 'NHENTAI_TOKEN', 'NHENTAI_SESSION_ID'] as const;
+let savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};
+
+beforeEach(() => {
+    savedEnv = {};
+    for (const key of ENV_KEYS) {
+        savedEnv[key] = process.env[key];
+        delete process.env[key];
+    }
+});
+
 afterEach(async () => {
+    for (const key of ENV_KEYS) {
+        const prev = savedEnv[key];
+        if (prev === undefined) {
+            delete process.env[key];
+        } else {
+            process.env[key] = prev;
+        }
+    }
     clearDohCache();
     resetPdfEngineCache();
     while (tempDirs.length > 0) {
