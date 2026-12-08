@@ -286,6 +286,45 @@ export function isLoopbackAddress(addr: string | undefined): boolean {
     return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 }
 
+class ByteLruCache<T> {
+    private map = new Map<string, { value: T; byteLength: number }>();
+    private totalBytes = 0;
+
+    constructor(
+        private readonly maxEntries: number,
+        private readonly maxBytes: number,
+    ) {}
+
+    get(key: string): T | undefined {
+        const hit = this.map.get(key);
+        if (!hit) return undefined;
+        this.map.delete(key);
+        this.map.set(key, hit);
+        return hit.value;
+    }
+
+    set(key: string, value: T, byteLength: number): void {
+        const existing = this.map.get(key);
+        if (existing) {
+            this.totalBytes -= existing.byteLength;
+            this.map.delete(key);
+        }
+        if (byteLength > this.maxBytes) return;
+        while (
+            this.map.size > 0 &&
+            (this.map.size >= this.maxEntries || this.totalBytes + byteLength > this.maxBytes)
+        ) {
+            const oldestKey = this.map.keys().next().value;
+            if (oldestKey === undefined) break;
+            const oldest = this.map.get(oldestKey);
+            if (oldest) this.totalBytes -= oldest.byteLength;
+            this.map.delete(oldestKey);
+        }
+        this.map.set(key, { value, byteLength });
+        this.totalBytes += byteLength;
+    }
+}
+
 export function createWebServer(options: WebServerOptions): {
     server: http.Server;
     library: LibraryIndex;
@@ -324,6 +363,55 @@ export function createWebServer(options: WebServerOptions): {
     const sessionToken = options.pin
         ? crypto.createHmac('sha256', crypto.randomBytes(32)).update(options.pin).digest('hex')
         : '';
+
+    const coverCache = new ByteLruCache<{
+        mtimeMs: number;
+        size: number;
+        bytes: Buffer | null;
+        mime: string;
+    }>(64, 32 * 1024 * 1024);
+    const cbzArchiveCache = new ByteLruCache<{
+        mtimeMs: number;
+        size: number;
+        bytes: Uint8Array;
+    }>(4, 128 * 1024 * 1024);
+    const cbzInflight = new Map<string, Promise<Uint8Array>>();
+    const cbzPageCache = new ByteLruCache<{
+        mtimeMs: number;
+        size: number;
+        bytes: Buffer;
+    }>(64, 64 * 1024 * 1024);
+
+    const readCbzArchiveCached = async (
+        resolvedCbz: string,
+        stat: fsSync.Stats,
+    ): Promise<Uint8Array> => {
+        const cached = cbzArchiveCache.get(resolvedCbz);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+            return cached.bytes;
+        }
+        const inflightKey = `${resolvedCbz}\0${stat.mtimeMs}\0${stat.size}`;
+        const existingPromise = cbzInflight.get(inflightKey);
+        if (existingPromise) {
+            return existingPromise;
+        }
+        const loadPromise = fs
+            .readFile(resolvedCbz)
+            .then((buf) => {
+                const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+                cbzArchiveCache.set(
+                    resolvedCbz,
+                    { mtimeMs: stat.mtimeMs, size: stat.size, bytes },
+                    bytes.byteLength,
+                );
+                return bytes;
+            })
+            .finally(() => {
+                cbzInflight.delete(inflightKey);
+            });
+        cbzInflight.set(inflightKey, loadPromise);
+        return loadPromise;
+    };
 
     const server = http.createServer(async (req, res) => {
         try {
@@ -583,16 +671,57 @@ export function createWebServer(options: WebServerOptions): {
                         sendText(res, 403, 'Forbidden');
                         return;
                     }
-                    const extracted = await extractFirstPdfImage(resolvedPdf);
-                    if (extracted) {
-                        res.writeHead(200, {
-                            'Content-Type': extracted.mime,
-                            'Content-Length': extracted.bytes.byteLength,
-                            'Cache-Control': 'public, max-age=86400',
-                        });
-                        res.end(Buffer.from(extracted.bytes));
+                    let pdfStat: fsSync.Stats;
+                    try {
+                        pdfStat = await fs.stat(resolvedPdf);
+                    } catch {
+                        sendText(res, 404, 'File not found');
                         return;
                     }
+                    const cachedCover = coverCache.get(resolvedPdf);
+                    if (
+                        cachedCover &&
+                        cachedCover.mtimeMs === pdfStat.mtimeMs &&
+                        cachedCover.size === pdfStat.size
+                    ) {
+                        if (!cachedCover.bytes) {
+                            sendText(res, 404, 'File not found');
+                            return;
+                        }
+                        res.writeHead(200, {
+                            'Content-Type': cachedCover.mime,
+                            'Content-Length': cachedCover.bytes.byteLength,
+                            'Cache-Control': 'public, max-age=86400',
+                        });
+                        res.end(cachedCover.bytes);
+                        return;
+                    }
+                    const extracted = await extractFirstPdfImage(resolvedPdf);
+                    if (extracted) {
+                        const buf = Buffer.from(extracted.bytes);
+                        coverCache.set(
+                            resolvedPdf,
+                            {
+                                mtimeMs: pdfStat.mtimeMs,
+                                size: pdfStat.size,
+                                bytes: buf,
+                                mime: extracted.mime,
+                            },
+                            buf.byteLength,
+                        );
+                        res.writeHead(200, {
+                            'Content-Type': extracted.mime,
+                            'Content-Length': buf.byteLength,
+                            'Cache-Control': 'public, max-age=86400',
+                        });
+                        res.end(buf);
+                        return;
+                    }
+                    coverCache.set(
+                        resolvedPdf,
+                        { mtimeMs: pdfStat.mtimeMs, size: pdfStat.size, bytes: null, mime: '' },
+                        0,
+                    );
                     sendText(res, 404, 'File not found');
                     return;
                 }
@@ -604,7 +733,29 @@ export function createWebServer(options: WebServerOptions): {
                         sendText(res, 403, 'Forbidden');
                         return;
                     }
-                    const archiveBytes = new Uint8Array(await fs.readFile(resolvedCbz));
+                    let cbzStat: fsSync.Stats;
+                    try {
+                        cbzStat = await fs.stat(resolvedCbz);
+                    } catch {
+                        sendText(res, 404, 'File not found');
+                        return;
+                    }
+                    const pageCacheKey = `${resolvedCbz}\0${zipEntryName}`;
+                    const cachedPage = cbzPageCache.get(pageCacheKey);
+                    if (
+                        cachedPage &&
+                        cachedPage.mtimeMs === cbzStat.mtimeMs &&
+                        cachedPage.size === cbzStat.size
+                    ) {
+                        res.writeHead(200, {
+                            'Content-Type': getMimeType(filename),
+                            'Content-Length': cachedPage.bytes.byteLength,
+                            'Cache-Control': 'public, max-age=86400',
+                        });
+                        res.end(cachedPage.bytes);
+                        return;
+                    }
+                    const archiveBytes = await readCbzArchiveCached(resolvedCbz, cbzStat);
                     const extracted = unzipSync(archiveBytes, {
                         filter: (f) => f.name === zipEntryName,
                     });
@@ -613,12 +764,18 @@ export function createWebServer(options: WebServerOptions): {
                         sendText(res, 404, 'File not found');
                         return;
                     }
+                    const pageBuf = Buffer.from(pageBytes);
+                    cbzPageCache.set(
+                        pageCacheKey,
+                        { mtimeMs: cbzStat.mtimeMs, size: cbzStat.size, bytes: pageBuf },
+                        pageBuf.byteLength,
+                    );
                     res.writeHead(200, {
                         'Content-Type': getMimeType(filename),
-                        'Content-Length': pageBytes.byteLength,
+                        'Content-Length': pageBuf.byteLength,
                         'Cache-Control': 'public, max-age=86400',
                     });
-                    res.end(Buffer.from(pageBytes));
+                    res.end(pageBuf);
                     return;
                 }
 

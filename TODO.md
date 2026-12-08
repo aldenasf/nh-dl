@@ -92,11 +92,11 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 
 ## Performance & Maintenance
 
-- [ ] **Cache `LibraryIndex.rescan()` entries (`src/web/library.ts`)**
+- [x] **Cache `LibraryIndex.rescan()` entries (`src/web/library.ts`)**
   - Cache scanned `GalleryEntry` objects keyed by `(path, mtimeMs, size)` so unchanged `.cbz`, `.pdf`, and gallery folders are not re-read and unzipped on every live `--serve` rescan. This also covers the per-request costs below.
-- [ ] **Batch library rescans during downloads (`src/main.ts`, `downloadCodesList`)**
+- [x] **Batch library rescans during downloads (`src/main.ts`, `downloadCodesList`)**
   - `activeWeb.library.rescan()` runs after every successful gallery, so a large batch against a large library rescans many times. Coalesce rescans, e.g., at most once every few seconds, or once per batch.
-- [ ] **Avoid per-request full reads of CBZ and PDF files (`src/web/server.ts`)**
+- [x] **Avoid per-request full reads of CBZ and PDF files (`src/web/server.ts`)**
   - Every CBZ page request reads and unzips the whole archive, and every PDF cover request re-parses the whole PDF with `pdf-lib`. Cache the extracted bytes or the parsed cover, keyed by `(path, mtimeMs, size)`.
 - [x] **Sync documentation with current features (`AGENTS.md`, `README.md`)**
   - Update `AGENTS.md` to note that `src/web/library.ts` indexes `.cbz` archives and parses `ComicInfo.xml`, and document the interactive session hotkeys (`m` / `Esc` to background, `w` to toggle Web UI, live menu progress) in `README.md`.

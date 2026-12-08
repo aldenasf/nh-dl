@@ -41,6 +41,7 @@ export interface DownloadRuntimeOptions {
     getWebServer?: () => RunningWebServer | null;
     manageWebServer?: boolean;
     manageSigInt?: boolean;
+    rescanIntervalMs?: number;
     suppressSummary?: boolean | (() => boolean);
     onProgressUpdate?: (stats: {
         done: number;
@@ -50,6 +51,66 @@ export interface DownloadRuntimeOptions {
         failed: number[];
         notAttempted: number[];
     }) => void;
+}
+
+function createLibraryRescanCoalescer(
+    resolveWebServer: () => RunningWebServer | null,
+    intervalMs = 2500,
+): { trigger: () => void; flush: () => void; dispose: () => void } {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let pending = false;
+    let lastRunAt = 0;
+
+    const runNow = () => {
+        if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+        }
+        pending = false;
+        const activeWeb = resolveWebServer();
+        if (!activeWeb) return;
+        lastRunAt = Date.now();
+        activeWeb.library.rescan();
+        activeWeb.notifyLibraryUpdated();
+    };
+
+    const trigger = () => {
+        if (!resolveWebServer()) return;
+        pending = true;
+        const elapsed = Date.now() - lastRunAt;
+        if (intervalMs <= 0 || elapsed >= intervalMs) {
+            runNow();
+            return;
+        }
+        if (timer === null) {
+            timer = setTimeout(() => {
+                timer = null;
+                if (pending) {
+                    runNow();
+                }
+            }, intervalMs - elapsed);
+            timer.unref?.();
+        }
+    };
+
+    const flush = () => {
+        if (pending) {
+            runNow();
+        } else if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+        }
+    };
+
+    const dispose = () => {
+        pending = false;
+        if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+        }
+    };
+
+    return { trigger, flush, dispose };
 }
 
 export async function mergeFailedCodes(
@@ -168,6 +229,11 @@ export async function downloadCodesList(
         process.on('SIGINT', onSigInt);
     }
 
+    const rescanCoalescer = createLibraryRescanCoalescer(
+        resolveWebServer,
+        runtimeOpts.rescanIntervalMs,
+    );
+
     progress.start();
     progress.setBatchProgress(0, total);
     let keepWebOpen = false;
@@ -225,11 +291,7 @@ export async function downloadCodesList(
                     progress.logLine(logBuffer.formatEntry(entry));
                     succeeded += 1;
                     resolvedIds.add(code);
-                    const activeWeb = resolveWebServer();
-                    if (activeWeb) {
-                        activeWeb.library.rescan();
-                        activeWeb.notifyLibraryUpdated();
-                    }
+                    rescanCoalescer.trigger();
                 } else {
                     const entry = logBuffer.add('error', index, total, code, message);
                     progress.logLine(logBuffer.formatEntry(entry));
@@ -253,6 +315,7 @@ export async function downloadCodesList(
             });
         }
 
+        rescanCoalescer.flush();
         progress.stop();
 
         const interrupted = signal.aborted;
@@ -300,6 +363,7 @@ export async function downloadCodesList(
 
         return { total, succeeded, skipped, failed, notAttempted, interrupted, failedFile };
     } finally {
+        rescanCoalescer.dispose();
         if (manageSigInt) {
             process.removeListener('SIGINT', onSigInt);
         }

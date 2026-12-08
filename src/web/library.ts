@@ -333,10 +333,53 @@ export class GalleryEntry {
     }
 }
 
+function statSignature(filePath: string): string {
+    try {
+        const st = fsSync.statSync(filePath);
+        return `${st.mtimeMs}:${st.size}`;
+    } catch {
+        return 'none';
+    }
+}
+
+interface CachedScanEntry {
+    signature: string;
+    fallbackName: string;
+    entry: GalleryEntry;
+}
+
+function cloneEntryWithKey(entry: GalleryEntry, key: string): GalleryEntry {
+    if (entry.key === key) return entry;
+    return new GalleryEntry(
+        key,
+        entry.galleryId,
+        entry.title,
+        entry.displayTitle,
+        entry.artists,
+        entry.parodies,
+        entry.characters,
+        entry.groups,
+        entry.languages,
+        entry.categories,
+        entry.tags,
+        entry.pageCount,
+        entry.downloadedAt,
+        entry.pages,
+        entry.coverName,
+        entry.pdfName,
+        entry.rootDir,
+        entry.allowedFiles,
+        entry.cbzPath,
+        entry.cbzEntries,
+    );
+}
+
 export class LibraryIndex {
     public outputDir: string;
     public entries = new Map<string, GalleryEntry>();
     public orderedKeys: string[] = [];
+    public lastRescanStats = { scanned: 0, cached: 0 };
+    private scanCache = new Map<string, CachedScanEntry>();
 
     constructor(outputDir: string) {
         this.outputDir = outputDir;
@@ -346,6 +389,9 @@ export class LibraryIndex {
     rescan(): number {
         const entries = new Map<string, GalleryEntry>();
         const usedKeys = new Set<string>();
+        const seenPaths = new Set<string>();
+        let scanned = 0;
+        let cached = 0;
 
         if (fsSync.existsSync(this.outputDir) && fsSync.statSync(this.outputDir).isDirectory()) {
             const rootResolved = path.resolve(this.outputDir);
@@ -356,21 +402,101 @@ export class LibraryIndex {
 
             for (const item of dirItems) {
                 const fullPath = path.join(this.outputDir, item.name);
+                const resolvedPath = path.resolve(fullPath);
                 const ext = path.extname(item.name).toLowerCase();
+
                 if (item.isDirectory()) {
+                    seenPaths.add(resolvedPath);
+                    const prev = this.scanCache.get(resolvedPath);
+                    const sig = this.getFolderSignature(fullPath, prev?.entry);
+                    if (prev && prev.signature === sig) {
+                        const key = makeUniqueKey(
+                            prev.entry.galleryId,
+                            prev.fallbackName,
+                            usedKeys,
+                        );
+                        const reused = cloneEntryWithKey(prev.entry, key);
+                        entries.set(reused.key, reused);
+                        if (reused.pdfName) folderPdfNames.add(reused.pdfName);
+                        cached += 1;
+                        continue;
+                    }
+
                     const entry = this.scanFolder(fullPath, usedKeys);
+                    scanned += 1;
                     if (entry) {
                         entries.set(entry.key, entry);
                         if (entry.pdfName) folderPdfNames.add(entry.pdfName);
+                        this.scanCache.set(resolvedPath, {
+                            signature: this.getFolderSignature(fullPath, entry),
+                            fallbackName: path.basename(fullPath),
+                            entry,
+                        });
+                    } else {
+                        this.scanCache.delete(resolvedPath);
                     }
                 } else if (item.isFile() && ext === '.pdf' && fsSync.statSync(fullPath).size > 0) {
                     if (folderPdfNames.has(item.name)) continue;
+                    seenPaths.add(resolvedPath);
+                    const stem = path.basename(fullPath, path.extname(fullPath));
+                    const sig = this.getFlatPdfSignature(fullPath, rootResolved, stem);
+                    const prev = this.scanCache.get(resolvedPath);
+                    if (prev && prev.signature === sig) {
+                        const key = makeUniqueKey(
+                            prev.entry.galleryId,
+                            prev.fallbackName,
+                            usedKeys,
+                        );
+                        const reused = cloneEntryWithKey(prev.entry, key);
+                        entries.set(reused.key, reused);
+                        cached += 1;
+                        continue;
+                    }
+
                     const entry = this.scanFlatPdf(fullPath, rootResolved, usedKeys);
+                    scanned += 1;
                     entries.set(entry.key, entry);
+                    this.scanCache.set(resolvedPath, {
+                        signature: sig,
+                        fallbackName: stem,
+                        entry,
+                    });
                 } else if (item.isFile() && ext === '.cbz' && fsSync.statSync(fullPath).size > 0) {
+                    seenPaths.add(resolvedPath);
+                    const stem = path.basename(fullPath, path.extname(fullPath));
+                    const sig = `cbz:${statSignature(fullPath)}`;
+                    const prev = this.scanCache.get(resolvedPath);
+                    if (prev && prev.signature === sig) {
+                        const key = makeUniqueKey(
+                            prev.entry.galleryId,
+                            prev.fallbackName,
+                            usedKeys,
+                        );
+                        const reused = cloneEntryWithKey(prev.entry, key);
+                        entries.set(reused.key, reused);
+                        cached += 1;
+                        continue;
+                    }
+
                     const entry = this.scanFlatCbz(fullPath, rootResolved, usedKeys);
-                    if (entry) entries.set(entry.key, entry);
+                    scanned += 1;
+                    if (entry) {
+                        entries.set(entry.key, entry);
+                        this.scanCache.set(resolvedPath, {
+                            signature: sig,
+                            fallbackName: stem,
+                            entry,
+                        });
+                    } else {
+                        this.scanCache.delete(resolvedPath);
+                    }
                 }
+            }
+        }
+
+        for (const cachedPath of this.scanCache.keys()) {
+            if (!seenPaths.has(cachedPath)) {
+                this.scanCache.delete(cachedPath);
             }
         }
 
@@ -386,7 +512,24 @@ export class LibraryIndex {
 
         this.entries = entries;
         this.orderedKeys = ordered.map((e) => e.key);
+        this.lastRescanStats = { scanned, cached };
         return this.entries.size;
+    }
+
+    private getFolderSignature(galleryDir: string, cached?: GalleryEntry): string {
+        const dirSig = statSignature(galleryDir);
+        const infoSig = statSignature(path.join(galleryDir, 'info.json'));
+        const dirName = path.basename(galleryDir);
+        const pdfTarget = cached?.pdfName
+            ? path.join(galleryDir, cached.pdfName)
+            : getPdfPath(galleryDir, dirName);
+        const cbzTarget = cached?.cbzPath ?? getCbzPath(galleryDir, dirName);
+        return `dir:${dirSig}|info:${infoSig}|pdf:${statSignature(pdfTarget)}|cbz:${statSignature(cbzTarget)}`;
+    }
+
+    private getFlatPdfSignature(pdfFile: string, rootResolved: string, stem: string): string {
+        const coverFile = findFlatCoverFile(rootResolved, stem);
+        return `pdf:${statSignature(pdfFile)}|cover:${coverFile ? statSignature(coverFile) : 'none'}`;
     }
 
     private scanFolder(galleryDir: string, usedKeys: Set<string>): GalleryEntry | null {

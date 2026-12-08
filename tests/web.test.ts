@@ -99,6 +99,57 @@ describe('LibraryIndex and WebReaderState', () => {
         assert.equal(s1.progress['101']?.page, 7);
         assert.equal(s1.search_history[0]?.starred, true);
     });
+
+    it('caches unchanged LibraryIndex entries across rescans and invalidates modified items', async () => {
+        const dir = await makeTmpDir();
+        const tmpImgs = path.join(dir, '_tmp_imgs');
+        await fs.mkdir(tmpImgs);
+        const p1 = path.join(tmpImgs, '001.jpg');
+        await fs.writeFile(p1, 'cbz-page-1');
+
+        const cbzPath = path.join(dir, '[202] Cached Archive.cbz');
+        await buildCbzFromImages([p1], cbzPath);
+        await fs.rm(tmpImgs, { recursive: true, force: true });
+
+        const g1 = path.join(dir, '[101] Cached Folder');
+        await fs.mkdir(g1);
+        await fs.writeFile(
+            path.join(g1, 'info.json'),
+            JSON.stringify({ id: 101, title: { pretty: 'Original Title' } }),
+        );
+        await fs.writeFile(path.join(g1, '001.jpg'), 'page1');
+
+        const lib = new LibraryIndex(dir);
+        assert.equal(lib.lastRescanStats.scanned, 2);
+        assert.equal(lib.lastRescanStats.cached, 0);
+
+        // Second rescan with no disk changes reuses both cached entries
+        lib.rescan();
+        assert.equal(lib.lastRescanStats.scanned, 0);
+        assert.equal(lib.lastRescanStats.cached, 2);
+        assert.equal(lib.get('101')?.displayTitle, 'Original Title');
+        assert.equal(lib.get('202')?.pageCount, 1);
+
+        // Updating info.json invalidates only the modified folder
+        const nextMtime = new Date(Date.now() + 5000);
+        await fs.writeFile(
+            path.join(g1, 'info.json'),
+            JSON.stringify({ id: 101, title: { pretty: 'Updated Title' } }),
+        );
+        await fs.utimes(path.join(g1, 'info.json'), nextMtime, nextMtime);
+
+        lib.rescan();
+        assert.equal(lib.lastRescanStats.scanned, 1);
+        assert.equal(lib.lastRescanStats.cached, 1);
+        assert.equal(lib.get('101')?.displayTitle, 'Updated Title');
+
+        // Deleting a gallery prunes it from the index and cache
+        await fs.rm(g1, { recursive: true, force: true });
+        lib.rescan();
+        assert.equal(lib.lastRescanStats.scanned, 0);
+        assert.equal(lib.lastRescanStats.cached, 1);
+        assert.equal(lib.get('101'), undefined);
+    });
 });
 
 describe('Web server HTTP API and security', () => {
@@ -392,5 +443,85 @@ describe('Web server HTTP API and security', () => {
         assert.equal(patchRes.status, 200);
         const updated = (await patchRes.json()) as { bookmarks: string[] };
         assert.deepEqual(updated.bookmarks, ['101']);
+    });
+
+    it('caches extracted PDF covers and CBZ pages until underlying files change', async () => {
+        const root = await makeTmpDir();
+        const tmpImgs = path.join(root, '_imgs');
+        await fs.mkdir(tmpImgs);
+
+        const buildPdfBytes = async (r: number, g: number) => {
+            const rawPng = encodePng({
+                width: 2,
+                height: 2,
+                channels: 3,
+                data: new Uint8Array([r, g, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]),
+            });
+            const doc = await PDFDocument.create();
+            const img = await doc.embedPng(rawPng);
+            const page = doc.addPage([10, 10]);
+            page.drawImage(img, { x: 0, y: 0, width: 10, height: 10 });
+            return doc.save();
+        };
+
+        const pdfBytes1 = await buildPdfBytes(255, 0);
+        const pdfBytes2 = await buildPdfBytes(0, 128);
+        const paddedLen = Math.max(pdfBytes1.length, pdfBytes2.length) + 16;
+        const padPdf = (buf: Uint8Array): Buffer => {
+            const out = Buffer.alloc(paddedLen, 0x20);
+            out.set(buf, 0);
+            out[buf.length] = 0x0a;
+            return out;
+        };
+
+        const pdfPath = path.join(root, '[446] Cached.pdf');
+        await fs.writeFile(pdfPath, padPdf(pdfBytes1));
+
+        const pageSrc = path.join(tmpImgs, '001.jpg');
+        await fs.writeFile(pageSrc, 'cbz-page-1-v1');
+        const cbzPath = path.join(root, '[778] Cached.cbz');
+        await buildCbzFromImages([pageSrc], cbzPath);
+
+        const pinnedTime = new Date(Math.floor(Date.now() / 1000) * 1000);
+        await fs.utimes(pdfPath, pinnedTime, pinnedTime);
+        await fs.utimes(cbzPath, pinnedTime, pinnedTime);
+
+        const { server } = createWebServer({
+            outputDir: root,
+            statePath: path.join(root, '.nh_dl_web.json'),
+        });
+        activeServers.push(server);
+
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const port = (server.address() as AddressInfo).port;
+        const base = `http://127.0.0.1:${port}`;
+
+        const coverUrl = `/media/446/${encodeURIComponent('[446] Cached.cover.img')}`;
+        const cbzPageUrl = '/media/778/001.jpg';
+
+        // Warm caches
+        const cover1 = Buffer.from(await (await fetch(`${base}${coverUrl}`)).arrayBuffer());
+        assert.equal(await (await fetch(`${base}${cbzPageUrl}`)).text(), 'cbz-page-1-v1');
+
+        // Overwrite both files with equal-length content while preserving mtime -> served from cache
+        await fs.writeFile(pdfPath, padPdf(pdfBytes2));
+        await fs.utimes(pdfPath, pinnedTime, pinnedTime);
+
+        await fs.writeFile(pageSrc, 'cbz-page-1-v2');
+        await buildCbzFromImages([pageSrc], cbzPath);
+        await fs.utimes(cbzPath, pinnedTime, pinnedTime);
+
+        const coverCached = Buffer.from(await (await fetch(`${base}${coverUrl}`)).arrayBuffer());
+        assert.deepEqual(coverCached, cover1);
+        assert.equal(await (await fetch(`${base}${cbzPageUrl}`)).text(), 'cbz-page-1-v1');
+
+        // Advance mtime -> caches invalidate and return updated contents
+        const newer = new Date(pinnedTime.getTime() + 5000);
+        await fs.utimes(pdfPath, newer, newer);
+        await fs.utimes(cbzPath, newer, newer);
+
+        const coverUpdated = Buffer.from(await (await fetch(`${base}${coverUrl}`)).arrayBuffer());
+        assert.notDeepEqual(coverUpdated, cover1);
+        assert.equal(await (await fetch(`${base}${cbzPageUrl}`)).text(), 'cbz-page-1-v2');
     });
 });
