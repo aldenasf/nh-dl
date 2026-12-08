@@ -1,5 +1,10 @@
 # nh-dl
 
+[![npm version](https://img.shields.io/npm/v/nh-dl.svg)](https://www.npmjs.com/package/nh-dl)
+[![npm downloads](https://img.shields.io/npm/dm/nh-dl.svg)](https://www.npmjs.com/package/nh-dl)
+[![node](https://img.shields.io/node/v/nh-dl.svg)](https://nodejs.org)
+[![license](https://img.shields.io/npm/l/nh-dl.svg)](LICENSE)
+
 CLI batch downloader and local offline web reader for nhentai galleries. Requires Node.js >= 20.12.0.
 
 ## Features
