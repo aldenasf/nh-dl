@@ -22,7 +22,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - Honor `options.signal` in `httpsGetBuffer()` and `NHentaiClient` (including retry `sleep()` delays and paginated `search`/`favorites` fetches) so `Ctrl+C` and menu cancellations abort immediately.
 - [x] **Suppress `SpinnerStatus` output when backgrounded (`src/ui.ts`, `src/main.ts`)**
   - Gate `SpinnerStatus` stdout writes on attachment state so `createAuthenticatedUser()` does not corrupt `@clack/prompts` if `download_favorites` is detached during authentication.
-- [ ] **Backoff in `downloadFile` ignores `AbortSignal` (`src/downloader.ts`)**
+- [x] **Backoff in `downloadFile` ignores `AbortSignal` (`src/downloader.ts`)**
   - The mirror-rotation delay uses a bare `setTimeout` with no signal, so `Ctrl+C` during backoff waits up to a couple of seconds, and the limiter slot is held during the sleep. Use the existing `sleepWithSignal` helper and release the slot before sleeping. (The earlier "Wire AbortSignal" item above is marked done but this path was missed.)
 - [ ] **Overall download timeout kills slow but progressing downloads (`src/dns.ts`, `httpsDownloadToFile`)**
   - `overallTimer` is set to `timeoutMs` (20s) at request start and never reset, so it is a total-elapsed limit rather than an idle limit. Any image that takes more than 20s in total is destroyed and retried, which wastes bandwidth on slow connections. Reset the timer on each `data` chunk, or drop it and rely on the socket `timeout` event.

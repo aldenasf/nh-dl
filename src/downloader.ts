@@ -2,7 +2,7 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import chalk from 'chalk';
-import { isAbortError, type NHentaiClient, NotFoundError } from './api.js';
+import { isAbortError, type NHentaiClient, NotFoundError, sleepWithSignal } from './api.js';
 import { buildCbzFromImages } from './cbz.js';
 import { httpsDownloadToFile } from './dns.js';
 import { buildPdfFromImages } from './pdf.js';
@@ -210,70 +210,94 @@ export async function downloadFile(params: {
     const candidateUrls = mirrors ? mirrors.map((host) => replaceHost(url, host)) : [url];
     const origExt = path.extname(destPath).toLowerCase();
 
-    return limiter.run(async () => {
-        for (let idx = 0; idx < candidateUrls.length; idx += 1) {
-            if (signal?.aborted) {
-                return { ok: false, bytes: 0 };
-            }
-
-            const targetUrl = candidateUrls[idx];
-            const attemptDownload = async (
-                attemptUrl: string,
-                attemptDest: string,
-            ): Promise<{ status: 'ok' | 'not_found' | 'retry' | 'aborted'; bytes: number }> => {
-                const existingAttempt = tryGetNonEmptyFile(attemptDest);
-                if (existingAttempt.exists) {
-                    return { status: 'ok', bytes: existingAttempt.bytes };
-                }
-                return downloader(attemptUrl, attemptDest, {
-                    headers,
-                    timeoutMs: 20000,
-                    signal,
-                });
-            };
-
-            const res = await attemptDownload(targetUrl, destPath);
-            if (res.status === 'aborted' || signal?.aborted) {
-                return { ok: false, bytes: 0 };
-            }
-            if (res.status === 'ok') {
-                return { ok: true, bytes: res.bytes };
-            }
-
-            if (res.status === 'not_found' && tryAltExts) {
-                const destBase = destPath.slice(0, destPath.length - origExt.length);
-
-                for (const altExt of ALT_IMAGE_EXTS) {
-                    if (altExt === origExt) continue;
-                    if (signal?.aborted) {
-                        return { ok: false, bytes: 0 };
-                    }
-
-                    const altUrl = replacePathnameExtension(targetUrl, altExt);
-                    const altDest = `${destBase}${altExt}`;
-                    const altRes = await attemptDownload(altUrl, altDest);
-                    if (altRes.status === 'aborted') {
-                        return { ok: false, bytes: 0 };
-                    }
-                    if (altRes.status === 'ok') {
-                        return { ok: true, bytes: altRes.bytes };
-                    }
-                    if (altRes.status === 'retry') {
-                        // Mirror is unhealthy; stop trying alternate extensions on it.
-                        break;
-                    }
-                    // not_found: continue trying other extensions on this mirror.
-                }
-                // All alternates exhausted (all 404) or retry encountered: try next mirror.
-            }
-
-            if (idx < candidateUrls.length - 1 && backoffBaseMs > 0) {
-                await new Promise((r) => setTimeout(r, backoffBaseMs * (idx + 1)));
-            }
+    for (let idx = 0; idx < candidateUrls.length; idx += 1) {
+        if (signal?.aborted) {
+            return { ok: false, bytes: 0 };
         }
 
-        return { ok: false, bytes: 0 };
-    });
+        const existingDuringLoop = findExistingAlternate(destPath);
+        if (existingDuringLoop.exists) {
+            return { ok: true, bytes: existingDuringLoop.bytes };
+        }
+
+        const targetUrl = candidateUrls[idx];
+        const mirrorResult = await limiter.run(
+            async (): Promise<{ ok: boolean; bytes: number } | null> => {
+                if (signal?.aborted) {
+                    return { ok: false, bytes: 0 };
+                }
+
+                const attemptDownload = async (
+                    attemptUrl: string,
+                    attemptDest: string,
+                ): Promise<{
+                    status: 'ok' | 'not_found' | 'retry' | 'aborted';
+                    bytes: number;
+                }> => {
+                    const existingAttempt = tryGetNonEmptyFile(attemptDest);
+                    if (existingAttempt.exists) {
+                        return { status: 'ok', bytes: existingAttempt.bytes };
+                    }
+                    return downloader(attemptUrl, attemptDest, {
+                        headers,
+                        timeoutMs: 20000,
+                        signal,
+                    });
+                };
+
+                const res = await attemptDownload(targetUrl, destPath);
+                if (res.status === 'aborted' || signal?.aborted) {
+                    return { ok: false, bytes: 0 };
+                }
+                if (res.status === 'ok') {
+                    return { ok: true, bytes: res.bytes };
+                }
+
+                if (res.status === 'not_found' && tryAltExts) {
+                    const destBase = destPath.slice(0, destPath.length - origExt.length);
+
+                    for (const altExt of ALT_IMAGE_EXTS) {
+                        if (altExt === origExt) continue;
+                        if (signal?.aborted) {
+                            return { ok: false, bytes: 0 };
+                        }
+
+                        const altUrl = replacePathnameExtension(targetUrl, altExt);
+                        const altDest = `${destBase}${altExt}`;
+                        const altRes = await attemptDownload(altUrl, altDest);
+                        if (altRes.status === 'aborted') {
+                            return { ok: false, bytes: 0 };
+                        }
+                        if (altRes.status === 'ok') {
+                            return { ok: true, bytes: altRes.bytes };
+                        }
+                        if (altRes.status === 'retry') {
+                            break;
+                        }
+                    }
+                }
+
+                return null;
+            },
+        );
+
+        if (mirrorResult !== null) {
+            return mirrorResult;
+        }
+
+        if (idx < candidateUrls.length - 1 && backoffBaseMs > 0) {
+            try {
+                await sleepWithSignal(backoffBaseMs * (idx + 1), undefined, signal);
+            } catch (err) {
+                if (isAbortError(err) || signal?.aborted) {
+                    return { ok: false, bytes: 0 };
+                }
+                throw err;
+            }
+        }
+    }
+
+    return { ok: false, bytes: 0 };
 }
 
 function truncateTitle(title: string, maxLen = 80): string {

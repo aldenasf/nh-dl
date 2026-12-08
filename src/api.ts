@@ -161,9 +161,9 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
     });
 }
 
-function sleepWithSignal(
+export function sleepWithSignal(
     ms: number,
-    sleepFn: (ms: number, signal?: AbortSignal) => Promise<void>,
+    sleepFn: (ms: number, signal?: AbortSignal) => Promise<void> = defaultSleep,
     signal?: AbortSignal,
 ): Promise<void> {
     if (signal?.aborted) {
