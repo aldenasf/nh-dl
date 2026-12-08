@@ -229,16 +229,13 @@ You only need **one** of the two (`API Key` or `Access Token`) to use `nh-dl fav
 
 The local web reader provides a filterable library grid (with `PDF`/`CBZ` format badges and live auto-refresh via SSE during `--serve` downloads), Tags and Artists directories, a Random gallery picker, local bookmarks and reading progress, vertical strip and single-page reading modes, configurable image fit (`width`, `height`, `original`), zoom/scroll speed, and an image visibility toggle (`Show Images`, `Censor (Hover)`, `Fully Censor`). When exposed over LAN, changing the library folder and triggering rescans are restricted to local loopback clients, while bookmarks, reading progress, and preferences sync normally across connected devices.
 
-<details>
-<summary>Screenshots</summary>
+### Screenshots
 
 ![Web reader library grid](https://raw.githubusercontent.com/aldenasf/nh-dl/main/docs/images/home-library.png)
 
 ![Web reader gallery details](https://raw.githubusercontent.com/aldenasf/nh-dl/main/docs/images/gallery-details.png)
 
 ![Web reader page view](https://raw.githubusercontent.com/aldenasf/nh-dl/main/docs/images/reader.png)
-
-</details>
 
 ### Search Syntax
 
