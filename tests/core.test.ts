@@ -1840,6 +1840,44 @@ describe('AttachableProgress and TerminalKeyListener', () => {
         attachedTty.stop();
         assert.equal(writes.length, countAfterDetach);
     });
+
+    it('does not repeat lines already shown while attached or on previous re-attach', () => {
+        const logs: string[] = [];
+        const inner: ProgressSink = {
+            start() {},
+            stop() {},
+            setBatchProgress() {},
+            setGalleryProgress() {},
+            clearGalleryProgress() {},
+            logLine: (line) => {
+                logs.push(line);
+            },
+        };
+
+        const progress = new AttachableProgress(inner);
+        progress.start();
+
+        // Lines logged while attached appear once and are not buffered
+        progress.logLine('attached-1');
+        progress.logLine('attached-2');
+        assert.deepEqual(logs, ['attached-1', 'attached-2']);
+        assert.equal(progress.bufferedLogs.length, 0);
+
+        // Detaching and re-attaching with no new logs replays nothing
+        progress.detach();
+        progress.attach();
+        assert.deepEqual(logs, ['attached-1', 'attached-2']);
+
+        // Lines logged while detached replay once on attach, not again on a second cycle
+        progress.detach();
+        progress.logLine('detached-1');
+        progress.attach();
+        assert.deepEqual(logs, ['attached-1', 'attached-2', 'detached-1']);
+
+        progress.detach();
+        progress.attach();
+        assert.deepEqual(logs, ['attached-1', 'attached-2', 'detached-1']);
+    });
 });
 
 describe('Interactive session menu navigation', () => {

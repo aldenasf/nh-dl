@@ -366,6 +366,7 @@ export class AttachableProgress implements ProgressSink {
                 this.inner.logLine(line);
             }
         }
+        this.bufferedLogs.length = 0;
         if (this.lastBatchTotal > 0) {
             this.inner.setBatchProgress(this.lastBatchDone, this.lastBatchTotal);
         }
@@ -398,12 +399,13 @@ export class AttachableProgress implements ProgressSink {
     }
 
     logLine(line: string): void {
+        if (this.attached) {
+            this.inner.logLine(line);
+            return;
+        }
         this.bufferedLogs.push(line);
         if (this.bufferedLogs.length > MAX_BUFFERED_LOGS) {
             this.bufferedLogs.shift();
-        }
-        if (this.attached) {
-            this.inner.logLine(line);
         }
     }
 }

@@ -24,10 +24,14 @@
     "scripts": {
         "dev": "node --import tsx bin/cli.ts",
         "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
-        "lint": "biome check .",
+        "lint": "biome lint .",
+        "lint:write": "biome lint --write .",
+        "check": "biome check .",
+        "check:write": "biome check --write .",
         "format": "biome format --write .",
         "test": "pnpm run build && tsc -p tsconfig.test.json && node scripts/copy-assets.mjs .test-dist && node --test \".test-dist/tests/*.test.js\"",
-        "prepublishOnly": "pnpm run lint && pnpm test"
+        "prepublishOnly": "pnpm run lint && pnpm test",
+        "aio": "pnpm build && pnpm check && pnpm test && git diff"
     },
     "dependencies": {
         "@clack/prompts": "^1.9.0",
