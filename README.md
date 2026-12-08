@@ -181,7 +181,7 @@ Credentials are resolved in the following order:
 - `~/.nh-dl/native/`: Optional `sharp` installation for fast `.webp` to PDF conversion.
 - `.nh_dl.json`: Last-used CLI download flags and input (used by `--last` and interactive mode).
 - `.nh_dl_web.json`: Web reader state (library directory, bookmarks, page progress, reader settings, censor mode, search history).
-- `failed_codes.txt`: Written in the working directory if any galleries fail during a batch run.
+- `<output>/failed_codes.txt`: Written in the output directory (and merged across runs) if any galleries fail during a batch run.
 
 ## Web Reader Reference
 

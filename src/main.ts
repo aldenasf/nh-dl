@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import chalk from 'chalk';
 import { exportFavoritesToFile, isAbortError, NHentaiClient } from './api.js';
-import { getArgs, parseCodesSources } from './cli.js';
+import { getArgs, parseCodesSources, parseCodesText } from './cli.js';
 import { downloadGallery } from './downloader.js';
 import { BackToMenuError, promptSetupInteractive, runInteractiveSession } from './interactive.js';
 import { DEFAULT_WASM_PDF_WARNING, isFastPdfAvailable, setupFastPdf } from './pdf.js';
@@ -35,6 +35,7 @@ async function warnIfWasmPdf(config: CliConfig): Promise<void> {
 }
 
 export interface DownloadRuntimeOptions {
+    client?: NHentaiClient;
     progress?: ProgressSink;
     signal?: AbortSignal;
     getWebServer?: () => RunningWebServer | null;
@@ -48,6 +49,54 @@ export interface DownloadRuntimeOptions {
         skipped: number;
         failed: number[];
     }) => void;
+}
+
+export async function mergeFailedCodes(
+    outputDir: string,
+    newFailed: number[],
+    resolvedCodes: Iterable<number> = [],
+): Promise<string | undefined> {
+    const failedFile = path.join(outputDir, 'failed_codes.txt');
+    let existing: number[] = [];
+    let fileExisted = false;
+
+    try {
+        const raw = await fs.readFile(failedFile, 'utf8');
+        existing = parseCodesText(raw);
+        fileExisted = true;
+    } catch {
+        // No existing failed_codes.txt
+    }
+
+    const resolvedSet = new Set(resolvedCodes);
+    const merged: number[] = [];
+    const seen = new Set<number>();
+
+    for (const code of existing) {
+        if (!resolvedSet.has(code) && !seen.has(code)) {
+            seen.add(code);
+            merged.push(code);
+        }
+    }
+    for (const code of newFailed) {
+        if (!seen.has(code)) {
+            seen.add(code);
+            merged.push(code);
+        }
+    }
+
+    if (merged.length > 0) {
+        await fs.mkdir(outputDir, { recursive: true });
+        const tmpPath = `${failedFile}.tmp`;
+        await fs.writeFile(tmpPath, `${merged.join('\n')}\n`, 'utf8');
+        await fs.rename(tmpPath, failedFile);
+        return newFailed.length > 0 ? failedFile : undefined;
+    }
+
+    if (fileExisted) {
+        await fs.rm(failedFile, { force: true });
+    }
+    return undefined;
 }
 
 export async function downloadCodesList(
@@ -90,7 +139,8 @@ export async function downloadCodesList(
 
     const logBuffer = new BatchLogBuffer(total, outputDir);
     const progress: ProgressSink = runtimeOpts.progress ?? new ResizeAwareProgress(logBuffer);
-    const apiClient = new NHentaiClient({ token: config.token, apiKey: config.apiKey });
+    const apiClient =
+        runtimeOpts.client ?? new NHentaiClient({ token: config.token, apiKey: config.apiKey });
 
     if (progress instanceof AttachableProgress ? progress.attached : true) {
         printInfo(`Queued ${chalk.bold(String(total))} codes for download.`);
@@ -101,6 +151,7 @@ export async function downloadCodesList(
     let succeeded = 0;
     let skipped = 0;
     const failed: number[] = [];
+    const resolvedIds = new Set<number>();
     const internalAbort = new AbortController();
     const signal = runtimeOpts.signal ?? internalAbort.signal;
 
@@ -137,6 +188,7 @@ export async function downloadCodesList(
                 progress.logLine(logBuffer.formatEntry(entry));
                 succeeded += 1;
                 skipped += 1;
+                resolvedIds.add(code);
                 progress.setBatchProgress(index, total);
                 runtimeOpts.onProgressUpdate?.({ done: index, total, succeeded, skipped, failed });
                 continue;
@@ -160,6 +212,7 @@ export async function downloadCodesList(
                 const entry = logBuffer.add('success', index, total, code, message);
                 progress.logLine(logBuffer.formatEntry(entry));
                 succeeded += 1;
+                resolvedIds.add(code);
                 const activeWeb = resolveWebServer();
                 if (activeWeb) {
                     activeWeb.library.rescan();
@@ -182,11 +235,7 @@ export async function downloadCodesList(
     }
 
     const interrupted = signal.aborted;
-    let failedFile: string | undefined;
-    if (failed.length > 0) {
-        failedFile = 'failed_codes.txt';
-        await fs.writeFile(failedFile, `${failed.join('\n')}\n`, 'utf8');
-    }
+    const failedFile = await mergeFailedCodes(outputDir, failed, resolvedIds);
 
     const suppressSummary =
         typeof runtimeOpts.suppressSummary === 'function'

@@ -26,7 +26,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - The mirror-rotation delay uses a bare `setTimeout` with no signal, so `Ctrl+C` during backoff waits up to a couple of seconds, and the limiter slot is held during the sleep. Use the existing `sleepWithSignal` helper and release the slot before sleeping. (The earlier "Wire AbortSignal" item above is marked done but this path was missed.)
 - [x] **Overall download timeout kills slow but progressing downloads (`src/dns.ts`, `httpsDownloadToFile`)**
   - `overallTimer` is set to `timeoutMs` (20s) at request start and never reset, so it is a total-elapsed limit rather than an idle limit. Any image that takes more than 20s in total is destroyed and retried, which wastes bandwidth on slow connections. Reset the timer on each `data` chunk, or drop it and rely on the socket `timeout` event.
-- [ ] **`failed_codes.txt` is overwritten and written to the working directory (`src/main.ts`, `downloadCodesList`)**
+- [x] **`failed_codes.txt` is overwritten and written to the working directory (`src/main.ts`, `downloadCodesList`)**
   - The file is written to a relative path, so it lands in the current working directory instead of the output folder. It is also overwritten whenever a run has failures, so a later run's failures replace an earlier run's list. Write it under `outputDir` and merge with any existing list, deduplicating codes. This is a prerequisite for the retry workflow below.
 - [ ] **Unattempted codes are reported as failed after an abort (`src/main.ts`, `downloadCodesList`)**
   - When a run is aborted, the remaining codes are pushed to `failed`, so the summary and `failed_codes.txt` count them as failures. Track them separately as "not attempted".

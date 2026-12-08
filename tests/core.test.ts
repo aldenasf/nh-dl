@@ -42,7 +42,7 @@ import {
     promptWebReaderOptions,
     runInteractiveSession,
 } from '../src/interactive.js';
-import { type DownloadJob, downloadCodesList } from '../src/main.js';
+import { type DownloadJob, downloadCodesList, mergeFailedCodes } from '../src/main.js';
 import { buildPdfFromImages, resetPdfEngineCache, resolvePdfEngine } from '../src/pdf.js';
 import {
     loadState,
@@ -2072,5 +2072,58 @@ describe('Interactive session menu navigation', () => {
         assert.ok(activeMenuValues.includes('serve'));
         assert.ok(activeMenuValues.includes('view_download'));
         assert.ok(activeMenuValues.includes('cancel_download'));
+    });
+});
+
+describe('Failed codes persistence and merging', () => {
+    it('writes failed_codes.txt inside outputDir, merges across runs, and prunes resolved codes', async () => {
+        const outDir = await makeTmpDir();
+        const failedPath = path.join(outDir, 'failed_codes.txt');
+
+        // Pre-seed a locally completed gallery (101) so it resolves on retry
+        const g101 = path.join(outDir, '[101] Completed');
+        await fs.mkdir(g101, { recursive: true });
+        await fs.writeFile(path.join(g101, 'info.json'), JSON.stringify({ id: 101, pages: 1 }));
+        await fs.writeFile(path.join(g101, '001.jpg'), 'img');
+
+        // Seed an earlier failure list with 101 and 202
+        const firstWritten = await mergeFailedCodes(outDir, [101, 202]);
+        assert.equal(firstWritten, failedPath);
+        assert.equal(await fs.readFile(failedPath, 'utf8'), '101\n202\n');
+
+        // Run a batch where 101 skips (resolved) and 303 fails with 404
+        const mockClient = new NHentaiClient({
+            maxRetries: 0,
+            httpGet: async () => ({ status: 404, headers: {}, body: Buffer.from('') }),
+        });
+
+        const res = await downloadCodesList(
+            [101, 303],
+            {
+                mode: 'download_file',
+                output: outDir,
+                folderName: 'both',
+                formats: ['image'],
+                flat: false,
+                concurrency: 1,
+                saveInfo: true,
+            },
+            undefined,
+            {
+                client: mockClient,
+                manageWebServer: false,
+                manageSigInt: false,
+                suppressSummary: true,
+            },
+        );
+
+        assert.equal(res.failedFile, failedPath);
+        // 101 was resolved, 202 remained from prior run, 303 was added once
+        assert.equal(await fs.readFile(failedPath, 'utf8'), '202\n303\n');
+
+        // Resolving all remaining failed codes removes failed_codes.txt
+        const afterAllResolved = await mergeFailedCodes(outDir, [], [202, 303]);
+        assert.equal(afterAllResolved, undefined);
+        assert.equal(fsSync.existsSync(failedPath), false);
     });
 });
