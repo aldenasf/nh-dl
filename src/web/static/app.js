@@ -611,7 +611,10 @@
   }
 
   function createFormatBadge(kind, pageCount, extraClass = "") {
-    const badge = el("span", `format-badge format-${kind}${extraClass ? ` ${extraClass}` : ""}`);
+    const badge = el(
+      "span",
+      `format-badge format-${kind}${extraClass ? ` ${extraClass}` : ""}`,
+    );
     badge.appendChild(el("span", "format-badge-label", formatLabel(kind)));
     if (Number.isFinite(pageCount) && pageCount > 0) {
       badge.appendChild(el("span", "format-badge-count", `${pageCount}p`));
@@ -624,7 +627,8 @@
     const ph = el("div", `pdf-placeholder format-placeholder format-${kind}`);
     ph.appendChild(el("span", "format-placeholder-label", formatLabel(kind)));
     if (g && g.id) ph.appendChild(el("small", "", `#${g.id}`));
-    if (g && g.page_count > 0) ph.appendChild(el("small", "", `${g.page_count} pages`));
+    if (g && g.page_count > 0)
+      ph.appendChild(el("small", "", `${g.page_count} pages`));
     return ph;
   }
 
@@ -666,7 +670,9 @@
     } else if (g.page_count > 0) {
       const formatKind = getFormatKind(g);
       if (formatKind) {
-        coverWrap.appendChild(createFormatBadge(formatKind, g.page_count, "badge-progress"));
+        coverWrap.appendChild(
+          createFormatBadge(formatKind, g.page_count, "badge-progress"),
+        );
       } else {
         coverWrap.appendChild(el("span", "badge-progress", `${g.page_count}p`));
       }
@@ -1012,7 +1018,9 @@
       pRow.appendChild(el("span", "meta-label", "Pages:"));
       const formatKind = getFormatKind(detail);
       if (formatKind) {
-        pRow.appendChild(createFormatBadge(formatKind, detail.page_count, "meta-format-badge"));
+        pRow.appendChild(
+          createFormatBadge(formatKind, detail.page_count, "meta-format-badge"),
+        );
       } else {
         pRow.appendChild(el("span", "pill-name", String(detail.page_count)));
       }
@@ -1704,7 +1712,11 @@
         statusLine.textContent = `Active folder: ${store.outputDir} — ${data.count} galleries indexed`;
         showToast(`Rescanned ${data.count} galleries`);
       } catch (err) {
-        statusLine.textContent = `Rescan failed: ${err.message}`;
+        let msg = err.message;
+        try {
+          msg = JSON.parse(msg).error || msg;
+        } catch {}
+        statusLine.textContent = `Rescan failed: ${msg}`;
         statusLine.classList.add("error");
       } finally {
         rescanBtn.disabled = false;

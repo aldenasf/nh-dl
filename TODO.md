@@ -50,8 +50,8 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
 
 - [x] **Restrict mutating/filesystem endpoints when `--expose` is enabled (`src/web/server.ts`)**
   - The CLI advertises exposed LAN mode as read-only, yet remote LAN clients can currently call `POST /api/library-dir` (allowing arbitrary host path probing and switching the served directory), `PATCH /api/state`, and `POST /api/rescan`. Restrict `/api/library-dir` (and optionally state mutations) to loopback clients or require explicit opt-in / PIN.
-- [ ] **Handle LAN read-only mode gracefully in the Web UI (`src/web/server.ts`, `src/web/static/app.js`)**
-  - Return `read_only: !isLocalClient(req)` from `GET /api/galleries` so non-loopback LAN clients disable library-folder/rescan controls and fall back to `localStorage` for bookmarks and reading progress instead of hitting `403` errors.
+- [x] **Handle local-only library controls gracefully on LAN clients (`src/web/server.ts`, `src/web/static/app.js`)**
+  - Return `is_local: isLocalClient(req)` from `GET /api/galleries` so non-loopback LAN clients disable the library-folder and rescan controls in Settings (`POST /api/library-dir` and `POST /api/rescan` are local-only, while `PATCH /api/state` bookmarks/progress/preferences work over LAN).
 
 ## Web Reader Limitations & Enhancements
 
