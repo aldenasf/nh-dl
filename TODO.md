@@ -38,7 +38,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - `logLine` always appends to `bufferedLogs`, even while attached and already on screen. `attach()` replays the last 10 lines, so lines shown just before a detach appear twice. Track the last line shown, or only buffer lines while detached.
 - [x] **Web server trusts the socket address for "local" checks (`src/web/server.ts`, `isLocalClient`)**
   - Kept `POST /api/library-dir` and `POST /api/rescan` restricted to loopback clients via `isLocalClient`, opened `PATCH /api/state` so LAN devices can save bookmarks, reading progress, and preferences, kept `--pin` optional on `--expose`, and documented that local reverse proxies/tunnels appear as loopback connections.
-- [ ] **Redirects forward the API `Authorization` header to other hosts (`src/dns.ts`, `httpsGetBuffer` and `httpsDownloadToFile`)**
+- [x] **Redirects forward the API `Authorization` header to other hosts (`src/dns.ts`, `httpsGetBuffer` and `httpsDownloadToFile`)**
   - Redirects are followed with `{ ...options }`, which keeps `headers`, including `Authorization: Key …` from `src/api.ts`. If a redirect ever leaves the original host, the credential goes with it. Strip `Authorization` when the redirect host differs.
 - [ ] **PDF cover may be a soft mask or thumbnail instead of the cover (`src/web/server.ts`, `extractFirstPdfImage`)**
   - The function returns the first image XObject it finds, which can be an `/SMask` alpha channel or a small thumbnail. Skip images with `/SMask` or `/ImageMask`, prefer the largest `Width × Height`, and wrap each image in its own try so one bad stream doesn't stop the search.

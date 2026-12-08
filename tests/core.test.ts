@@ -30,6 +30,7 @@ import {
     clearDohCache,
     type HttpRequestFn,
     httpsDownloadToFile,
+    httpsGetBuffer,
     isNhentaiHost,
     resolveDoh,
     setDohCacheEntry,
@@ -465,6 +466,118 @@ describe('httpsDownloadToFile idle timeout', () => {
         );
         assert.equal(stallRes.status, 'retry');
         assert.equal(fsSync.existsSync(`${stallDest}.tmp`), false);
+    });
+});
+
+describe('Redirect Authorization header handling', () => {
+    it('keeps Authorization on same-origin redirects and strips it across hosts in httpsGetBuffer', async () => {
+        const seenRequests: Array<{ url: string; headers: Record<string, string> }> = [];
+
+        const mockGet: HttpRequestFn = (url, opts, cb) => {
+            const req = new EventEmitter() as http.ClientRequest;
+            req.destroy = (() => req) as typeof req.destroy;
+            seenRequests.push({
+                url,
+                headers: { ...((opts.headers as Record<string, string>) ?? {}) },
+            });
+
+            queueMicrotask(() => {
+                const res = new EventEmitter() as http.IncomingMessage;
+                res.complete = true;
+                res.resume = (() => res) as typeof res.resume;
+
+                if (url === 'https://nhentai.net/api/v2/galleries/1') {
+                    res.statusCode = 302;
+                    res.headers = { location: '/api/v2/galleries/1-canonical' };
+                    cb(res);
+                    return;
+                }
+                if (url === 'https://nhentai.net/api/v2/galleries/1-canonical') {
+                    res.statusCode = 302;
+                    res.headers = { location: 'https://cdn.other-host.example/galleries/1' };
+                    cb(res);
+                    return;
+                }
+
+                res.statusCode = 200;
+                res.headers = {};
+                cb(res);
+                res.emit('data', Buffer.from('{"ok":true}'));
+                res.emit('end');
+            });
+
+            return req;
+        };
+
+        const result = await httpsGetBuffer('https://nhentai.net/api/v2/galleries/1', {
+            headers: {
+                Authorization: 'Key secret-token',
+                'User-Agent': 'nh-dl-test',
+            },
+            get: mockGet,
+        });
+
+        assert.equal(result.status, 200);
+        assert.equal(result.body.toString('utf8'), '{"ok":true}');
+        assert.equal(seenRequests.length, 3);
+        assert.equal(seenRequests[0].headers.Authorization, 'Key secret-token');
+        assert.equal(seenRequests[1].headers.Authorization, 'Key secret-token');
+        assert.equal(seenRequests[2].headers.Authorization, undefined);
+        assert.equal(seenRequests[2].headers['User-Agent'], 'nh-dl-test');
+    });
+
+    it('strips Authorization across hosts on redirects in httpsDownloadToFile', async () => {
+        const dir = await makeTmpDir();
+        const dest = path.join(dir, 'page.jpg');
+        const seenHeaders: Array<Record<string, string>> = [];
+
+        const mockGet: HttpRequestFn = (url, opts, cb) => {
+            const req = new EventEmitter() as http.ClientRequest;
+            req.destroy = (() => req) as typeof req.destroy;
+            seenHeaders.push({ ...((opts.headers as Record<string, string>) ?? {}) });
+
+            queueMicrotask(() => {
+                const res = new EventEmitter() as http.IncomingMessage;
+                res.complete = false;
+                res.resume = (() => res) as typeof res.resume;
+                res.pipe = ((out: NodeJS.WritableStream) => {
+                    res.on('data', (chunk: Buffer) => out.write(chunk));
+                    res.on('end', () => out.end());
+                    return out;
+                }) as typeof res.pipe;
+
+                if (url.startsWith('https://i.nhentai.net/')) {
+                    res.statusCode = 307;
+                    res.headers = { location: 'https://mirror.example.net/galleries/1/1.jpg' };
+                    cb(res);
+                    return;
+                }
+
+                res.statusCode = 200;
+                res.headers = {};
+                cb(res);
+                res.emit('data', Buffer.from('image-bytes'));
+                res.complete = true;
+                res.emit('end');
+            });
+
+            return req;
+        };
+
+        const res = await httpsDownloadToFile('https://i.nhentai.net/galleries/1/1.jpg', dest, {
+            headers: {
+                authorization: 'Key secret-token',
+                Accept: 'image/*',
+            },
+            get: mockGet,
+        });
+
+        assert.equal(res.status, 'ok');
+        assert.equal(await fs.readFile(dest, 'utf8'), 'image-bytes');
+        assert.equal(seenHeaders.length, 2);
+        assert.equal(seenHeaders[0].authorization, 'Key secret-token');
+        assert.equal(seenHeaders[1].authorization, undefined);
+        assert.equal(seenHeaders[1].Accept, 'image/*');
     });
 });
 

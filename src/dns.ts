@@ -143,6 +143,26 @@ function createAbortError(): Error {
     return err;
 }
 
+function buildRedirectHeaders(
+    headers: Record<string, string> | undefined,
+    fromUrl: string,
+    toUrl: string,
+): Record<string, string> | undefined {
+    if (!headers) return undefined;
+    const from = new URL(fromUrl);
+    const to = new URL(toUrl);
+    if (from.origin === to.origin) {
+        return headers;
+    }
+    const sanitized: Record<string, string> = {};
+    for (const [key, value] of Object.entries(headers)) {
+        if (key.toLowerCase() !== 'authorization') {
+            sanitized[key] = value;
+        }
+    }
+    return sanitized;
+}
+
 export function httpsGetBuffer(
     url: string,
     options: RequestOptions = {},
@@ -153,6 +173,7 @@ export function httpsGetBuffer(
         lookup = defaultLookup,
         maxRedirects = 3,
         signal,
+        get = https.get,
     } = options;
 
     if (signal?.aborted) {
@@ -185,7 +206,7 @@ export function httpsGetBuffer(
 
         signal?.addEventListener('abort', onAbort, { once: true });
 
-        req = https.get(
+        const request = get(
             url,
             {
                 headers,
@@ -200,6 +221,7 @@ export function httpsGetBuffer(
                     const nextUrl = new URL(location, url).toString();
                     void httpsGetBuffer(nextUrl, {
                         ...options,
+                        headers: buildRedirectHeaders(options.headers, url, nextUrl),
                         maxRedirects: maxRedirects - 1,
                     }).then(finishResolve, finishReject);
                     return;
@@ -217,11 +239,12 @@ export function httpsGetBuffer(
                 res.on('error', finishReject);
             },
         );
+        req = request;
 
-        req.on('timeout', () => {
-            req?.destroy(new Error(`Request timed out after ${timeoutMs}ms: ${url}`));
+        request.on('timeout', () => {
+            request.destroy(new Error(`Request timed out after ${timeoutMs}ms: ${url}`));
         });
-        req.on('error', finishReject);
+        request.on('error', finishReject);
     });
 }
 
@@ -311,6 +334,7 @@ export async function httpsDownloadToFile(
                     const nextUrl = new URL(location, url).toString();
                     void httpsDownloadToFile(nextUrl, destPath, {
                         ...options,
+                        headers: buildRedirectHeaders(options.headers, url, nextUrl),
                         maxRedirects: maxRedirects - 1,
                     }).then(finish);
                     return;
