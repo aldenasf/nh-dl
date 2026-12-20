@@ -8,20 +8,38 @@ export { downloadCodesList, mergeFailedCodes, runApp, startDownloadJob } from '.
 export type { CliConfig, DownloadJob, DownloadRuntimeOptions } from './cli/types.js';
 
 export async function main(): Promise<void> {
-    let initialConfig: CliConfig | undefined;
     try {
-        initialConfig = await getArgs();
+        let initialConfig: CliConfig | undefined;
+        try {
+            initialConfig = await getArgs();
+        } catch (err) {
+            if (err instanceof ExitRequestedError) {
+                return;
+            }
+            if (err instanceof BackToMenuError) {
+                await runInteractiveSession({
+                    startDownloadJob,
+                    runExportFavorites: handleExportFavorites,
+                });
+                return;
+            }
+            throw err;
+        }
+
+        if (initialConfig.interactive) {
+            await runInteractiveSession(
+                {
+                    startDownloadJob,
+                    runExportFavorites: handleExportFavorites,
+                },
+                initialConfig,
+            );
+            return;
+        }
+
+        await runApp(initialConfig);
     } catch (err) {
-        if (err instanceof ExitRequestedError) {
-            return;
-        }
-        if (err instanceof BackToMenuError) {
-            await runInteractiveSession({
-                startDownloadJob,
-                runExportFavorites: handleExportFavorites,
-            });
-            return;
-        }
-        throw err;
+        printError((err as Error).message || String(err));
+        process.exit(1);
     }
 }
