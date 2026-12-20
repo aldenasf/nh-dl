@@ -1,6 +1,6 @@
 {
     "name": "@nh-dl/core",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "description": "Headless nhentai API client, DoH downloader, storage, and PDF/CBZ exporters",
     "type": "module",
     "sideEffects": false,

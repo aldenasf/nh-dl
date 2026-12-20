@@ -1,6 +1,6 @@
 {
     "name": "nh-dl",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "description": "Cross-platform CLI batch downloader and local offline web reader for nhentai galleries",
     "type": "module",
     "bin": {
