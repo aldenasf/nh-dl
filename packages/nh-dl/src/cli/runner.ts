@@ -154,7 +154,7 @@ export async function mergeFailedCodes(
         const tmpPath = `${failedFile}.tmp`;
         await fs.writeFile(tmpPath, `${merged.join('\n')}\n`, 'utf8');
         await fs.rename(tmpPath, failedFile);
-        return newFailed.length > 0 ? failedFile : undefined;
+        return failedFile;
     }
 
     if (fileExisted) {
@@ -333,7 +333,11 @@ export async function downloadCodesList(
 
         let failedFile: string | undefined;
         try {
-            failedFile = await mergeFailedCodes(outputDir, failed, resolvedIds);
+            failedFile = await mergeFailedCodes(
+                outputDir,
+                [...failed, ...notAttempted],
+                resolvedIds,
+            );
         } catch (err) {
             if (!suppressSummary) {
                 printWarning(`Could not write failed_codes.txt: ${(err as Error).message}`);

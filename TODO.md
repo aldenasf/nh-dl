@@ -8,7 +8,7 @@ Known bugs, limitations, and planned improvements for `nh-dl`.
   - Port, concurrency, and search limit are validated with `Number()` but stored with `Number.parseInt()`. So `1e3` passes the port check and becomes port 1, `1e1` becomes concurrency 1, and `1e2` becomes limit 1. The flags also accept trailing garbage silently: `--port 8080abc`, `--limit 10abc`, and `-j 5abc`. Use one strict parser (digits only, then `Number`) for both flags and prompts, and reject anything else. Add an upper bound for `-j`.
 - [x] **Cancelling the first interactive menu reopens a menu (`src/main.ts`, `src/cli/args.ts`)**
   - When `nh-dl` runs with no arguments, Ctrl+C at "Select mode" throws `BackToMenuError`. Commander propagates it, and `main()` catches it and starts `runInteractiveSession`, so a second menu appears. At the top level, cancel should exit.
-- [ ] **Record not-attempted codes after an abort (`src/cli/runner.ts`, `mergeFailedCodes`)**
+- [x] **Record not-attempted codes after an abort (`src/cli/runner.ts`, `mergeFailedCodes`)**
   - Codes that never started are counted as "not attempted" in the summary but are not written to `failed_codes.txt`. Rerunning a `search` or `favorites` command may not return the same set, so those codes can be lost. Also, when a run has no new failures, stale entries stay in the file while the summary omits it. Merge `notAttempted` into the retry list and report the file whenever it contains entries.
 - [ ] **Stop passing secrets as command-line flags (`src/cli/args.ts`)**
   - `--token`, `--api-key`, and `--pin` appear in shell history and in the process list. Prefer environment variables, and warn or document the risk when these flags are used.
