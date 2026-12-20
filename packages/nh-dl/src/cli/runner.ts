@@ -163,6 +163,54 @@ export async function mergeFailedCodes(
     return undefined;
 }
 
+export async function mergeNotAttemptedCodes(
+    outputDir: string,
+    notAttempted: number[],
+    resolvedCodes: Iterable<number> = [],
+): Promise<string | undefined> {
+    const notAttemptedFile = path.join(outputDir, 'not_attempted.txt');
+    let existing: number[] = [];
+    let fileExisted = false;
+
+    try {
+        const raw = await fs.readFile(notAttemptedFile, 'utf8');
+        existing = parseCodesText(raw);
+        fileExisted = true;
+    } catch {
+        // No existing not_attempted.txt
+    }
+
+    const resolvedSet = new Set(resolvedCodes);
+    const merged: number[] = [];
+    const seen = new Set<number>();
+
+    for (const code of existing) {
+        if (!resolvedSet.has(code) && !seen.has(code)) {
+            seen.add(code);
+            merged.push(code);
+        }
+    }
+    for (const code of notAttempted) {
+        if (!seen.has(code)) {
+            seen.add(code);
+            merged.push(code);
+        }
+    }
+
+    if (merged.length > 0) {
+        await fs.mkdir(outputDir, { recursive: true });
+        const tmpPath = `${notAttemptedFile}.tmp`;
+        await fs.writeFile(tmpPath, `${merged.join('\n')}\n`, 'utf8');
+        await fs.rename(tmpPath, notAttemptedFile);
+        return notAttemptedFile;
+    }
+
+    if (fileExisted) {
+        await fs.rm(notAttemptedFile, { force: true });
+    }
+    return undefined;
+}
+
 export async function downloadCodesList(
     codes: number[],
     config: CliConfig,
@@ -176,6 +224,7 @@ export async function downloadCodesList(
     notAttempted: number[];
     interrupted: boolean;
     failedFile?: string;
+    notAttemptedFile?: string;
 }> {
     await warnIfWasmPdf(config);
 
@@ -332,15 +381,13 @@ export async function downloadCodesList(
                 : Boolean(runtimeOpts.suppressSummary);
 
         let failedFile: string | undefined;
+        let notAttemptedFile: string | undefined;
         try {
-            failedFile = await mergeFailedCodes(
-                outputDir,
-                [...failed, ...notAttempted],
-                resolvedIds,
-            );
+            failedFile = await mergeFailedCodes(outputDir, failed, resolvedIds);
+            notAttemptedFile = await mergeNotAttemptedCodes(outputDir, notAttempted, resolvedIds);
         } catch (err) {
             if (!suppressSummary) {
-                printWarning(`Could not write failed_codes.txt: ${(err as Error).message}`);
+                printWarning(`Could not write retry lists: ${(err as Error).message}`);
             }
         }
 
@@ -357,6 +404,7 @@ export async function downloadCodesList(
                 notAttempted,
                 outputDir,
                 failedFile,
+                notAttemptedFile,
             });
         }
 
@@ -372,7 +420,16 @@ export async function downloadCodesList(
             });
         }
 
-        return { total, succeeded, skipped, failed, notAttempted, interrupted, failedFile };
+        return {
+            total,
+            succeeded,
+            skipped,
+            failed,
+            notAttempted,
+            interrupted,
+            failedFile,
+            notAttemptedFile,
+        };
     } finally {
         rescanCoalescer.dispose();
         if (manageSigInt) {

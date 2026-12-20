@@ -285,8 +285,18 @@ export function printBatchSummary(params: {
     notAttempted?: number[];
     outputDir: string;
     failedFile?: string;
+    notAttemptedFile?: string;
 }): void {
-    const { total, succeeded, skipped, failed, notAttempted = [], outputDir, failedFile } = params;
+    const {
+        total,
+        succeeded,
+        skipped,
+        failed,
+        notAttempted = [],
+        outputDir,
+        failedFile,
+        notAttemptedFile,
+    } = params;
     const downloaded = succeeded - skipped;
 
     printRule('Summary');
@@ -305,6 +315,10 @@ export function printBatchSummary(params: {
     if (failedFile) {
         console.log('');
         printWarning(`Failed codes saved to ${chalk.bold(failedFile)}`);
+    }
+    if (notAttemptedFile) {
+        if (!failedFile) console.log('');
+        printWarning(`Unattempted codes saved to ${chalk.bold(notAttemptedFile)}`);
     }
 }
 
