@@ -56,6 +56,13 @@ export class BackToMenuError extends Error {
     }
 }
 
+export class ExitRequestedError extends Error {
+    constructor() {
+        super('Exit requested');
+        this.name = 'ExitRequestedError';
+    }
+}
+
 function guardCancel<T>(value: T): Exclude<T, symbol> {
     if (clack.isCancel(value)) {
         throw new BackToMenuError();
@@ -525,10 +532,16 @@ export async function promptInteractive(): Promise<CliConfig> {
         { value: 'setup', label: 'Setup default API key & fast PDF engine' },
     );
 
-    const mode = await prompts.select<MenuChoice>({
-        message: 'Select mode',
-        options,
-    });
+    let mode: MenuChoice;
+    try {
+        mode = await prompts.select<MenuChoice>({ message: 'Select mode', options });
+    } catch (err) {
+        if (err instanceof BackToMenuError) {
+            clack.outro(chalk.dim('Cancelled.'));
+            throw new ExitRequestedError();
+        }
+        throw err;
+    }
     return promptInteractiveForMode(mode, state, prompts);
 }
 
