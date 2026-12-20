@@ -1,35 +1,35 @@
-# Releasing `nh-dl`
+# Releasing `nh-dl` and `@nh-dl/core`
 
 Personal checklist for publishing new versions to **npm** and **GitHub Releases**.
 Publishing is automated by [`.github/workflows/release.yml`](../.github/workflows/release.yml) using **npm Trusted Publishing (OIDC)** (no `NPM_TOKEN` secret is needed).
 
-## TL;DR
-Commit all changes first (pushing beforehand is optional, though the working tree must be clean), then run:
+## Workspace Packages
 
-```bash
-npm version patch   # or minor / major
-git push --follow-tags
-```
----
+Both publishable packages live under `packages/` and are versioned in lockstep:
+
+- `packages/core` — `@nh-dl/core` (headless library, published first)
+- `packages/nh-dl` — `nh-dl` (CLI + local offline web reader, depends on `@nh-dl/core` via `workspace:*`; `pnpm publish` rewrites `workspace:*` automatically)
+
+> **First-time `@nh-dl/core` publish caveat:** Before OIDC Trusted Publishing can publish `@nh-dl/core`, create the scoped package on npmjs.com once (e.g., `pnpm --filter @nh-dl/core publish --access public --no-git-checks`) and configure Trusted Publishing on npmjs.com for `@nh-dl/core` pointing to `.github/workflows/release.yml` (matching `nh-dl`).
 
 ## Release Steps
 
 1. **Finish & commit all your changes on `main`**
-   - Your git working tree **must be clean** (`git status` shows no uncommitted changes), otherwise `npm version` will refuse to run.
-   - Pushing your feature/fix commits beforehand is fine (or you can push everything together in step 4).
+   - Your git working tree **must be clean** (`git status` shows no uncommitted changes).
    - *(Optional)* Run checks locally first:
      ```bash
-     pnpm check && pnpm test
+     pnpm run check && pnpm run typecheck && pnpm test
      ```
 
-2. **Bump the version & create the git tag**
-   Pick the bump that matches your changes:
+2. **Bump both package versions in lockstep & create the git tag**
+   Update `"version"` in both `packages/core/package.json` and `packages/nh-dl/package.json` to the same `X.Y.Z` (e.g. via `npm version` inside each package with `--no-git-tag-version`), then commit and tag:
    ```bash
-   npm version patch   # 1.0.0 -> 1.0.1 (bug fixes, README/docs, small tweaks)
-   npm version minor   # 1.0.0 -> 1.1.0 (new backwards-compatible features)
-   npm version major   # 1.0.0 -> 2.0.0 (breaking CLI/config changes)
+   npm version patch --no-git-tag-version --prefix packages/core
+   npm version patch --no-git-tag-version --prefix packages/nh-dl
+   git add packages/core/package.json packages/nh-dl/package.json
+   git commit -m "chore: release vX.Y.Z"
+   git tag vX.Y.Z
    ```
-   This automatically updates `package.json`, commits it, and creates the `vX.Y.Z` git tag.
 
 3. **Push commits and tag**
    ```bash
@@ -38,22 +38,16 @@ git push --follow-tags
 
 4. **Wait for GitHub Actions**
    Pushing the `v*` tag triggers the **Release** workflow, which automatically:
-   - Verifies `vX.Y.Z` matches `package.json`
+   - Verifies `vX.Y.Z` matches both `packages/core/package.json` and `packages/nh-dl/package.json`
    - Installs dependencies (`pnpm install --frozen-lockfile`)
-   - Runs `pnpm check && pnpm test` (via `prepublishOnly`)
-   - Publishes to npmjs.com with provenance (`npm publish --access public --provenance`)
+   - Runs `pnpm run check && pnpm run typecheck && pnpm test` (including `@nh-dl/core` consumer smoke check)
+   - Publishes `@nh-dl/core` then `nh-dl` via `pnpm publish --access public --provenance --no-git-checks` (rewriting `workspace:*`)
    - Creates the matching GitHub Release with auto-generated release notes
 
 ---
 
 ## Troubleshooting
 
-- **If `npm version` says `Git working directory not clean`:**
-  Commit or stash your pending changes first, then re-run `npm version ...`.
-- **If you ran `npm version` by mistake (before `git push`):**
-  ```bash
-  git tag -d vX.Y.Z
-  git reset --hard HEAD~1
-  ```
+- **If `workspace:*` ends up in a tarball:** Make sure publishing uses `pnpm publish`, not `npm publish`.
 - **If the GitHub Actions workflow fails:**
-  Fix the issue, commit, delete the failed tag remotely & locally (`git push origin :refs/tags/vX.Y.Z && git tag -d vX.Y.Z`), and re-tag or bump again (if npm already received that version, you must bump to a new version).
+  Fix the issue, commit, delete the failed tag remotely & locally (`git push origin :refs/tags/vX.Y.Z && git tag -d vX.Y.Z`), and re-tag or bump again (if npm already received that version for either package, bump to a new version).

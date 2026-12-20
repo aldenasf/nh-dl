@@ -52,43 +52,23 @@ export interface CliState {
     concurrency: number;
 }
 
-export type RunMode =
-    | 'download_file'
-    | 'download_search'
-    | 'download_favorites'
-    | 'export_favorites'
-    | 'serve'
-    | 'setup';
-
 export interface UserConfig {
     apiKey?: string;
     token?: string;
 }
 
-export interface CliConfig {
-    mode: RunMode;
-    interactive?: boolean;
-    input?: string;
-    inputSources?: string[];
-    searchQuery?: string;
-    searchSort?: SearchSort;
-    searchLimit?: number;
-    setupFastPdf?: boolean;
-    output: string;
-    outputExplicit?: boolean;
-    folderName: FolderNamingScheme;
-    formats: OutputFormat[];
-    flat: boolean;
-    concurrency: number;
-    saveInfo: boolean;
-    fullSync?: boolean;
-    token?: string;
-    apiKey?: string;
-    exportFile?: string;
-    port?: number;
-    host?: string;
-    expose?: boolean;
-    pin?: string;
-    serve?: boolean;
-    pdfEngine?: PdfEngineChoice;
+export interface GalleryProgressEvent {
+    galleryId: number;
+    title: string;
+    label: string;
+    done: number;
+    total: number;
+    bytes: number;
+    speedBytesPerSec: number;
+    speedLabel: string;
+}
+
+export interface GalleryProgressReporter {
+    setGalleryProgress(label: string, done: number, total: number, speed: string): void;
+    clearGalleryProgress(): void;
 }

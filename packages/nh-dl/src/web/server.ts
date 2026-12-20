@@ -6,14 +6,24 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import chalk from 'chalk';
 import { encode as encodePng } from 'fast-png';
 import { unzipSync } from 'fflate';
 import type { PDFObject } from 'pdf-lib';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib';
-import { printInfo, printSuccess, printWarning } from '../ui.js';
 import { LibraryIndex } from './library.js';
 import { loadWebState, updateWebState, WEB_STATE_FILE } from './state.js';
+
+export interface WebServerLogger {
+    info(message: string): void;
+    warn(message: string): void;
+    success(message: string): void;
+}
+
+const defaultWebLogger: WebServerLogger = {
+    info: (message) => console.log(message),
+    warn: (message) => console.warn(message),
+    success: (message) => console.log(message),
+};
 
 export const DEFAULT_WEB_PORT = 17013;
 
@@ -830,6 +840,7 @@ export async function startWebServer(params: {
     pin?: string;
     statePath?: string;
     useSavedLibraryDir?: boolean;
+    logger?: WebServerLogger;
 }): Promise<RunningWebServer> {
     const {
         outputDir,
@@ -838,6 +849,7 @@ export async function startWebServer(params: {
         pin,
         statePath = WEB_STATE_FILE,
         useSavedLibraryDir = false,
+        logger = defaultWebLogger,
     } = params;
 
     const host = params.host || (expose ? '0.0.0.0' : '127.0.0.1');
@@ -866,26 +878,22 @@ export async function startWebServer(params: {
     const resolvedDir = fsSync.existsSync(library.outputDir)
         ? path.resolve(library.outputDir)
         : library.outputDir;
-    printInfo(
-        `Indexed ${chalk.bold(String(library.entries.size))} galleries from ${chalk.dim(resolvedDir)}`,
-    );
+    logger.info(`Indexed ${library.entries.size} galleries from ${resolvedDir}`);
 
     const isLocalOnly = host === '127.0.0.1' || host === 'localhost' || host === '::1';
     if (!isLocalOnly) {
-        printWarning(
-            `Web reader is exposed on ${chalk.bold(`${host}:${port}`)}. Anyone on your network can view your library and sync reader state (folder management stays local-only).`,
+        logger.warn(
+            `Web reader is exposed on ${host}:${port}. Anyone on your network can view your library and sync reader state (folder management stays local-only).`,
         );
-        printSuccess(`Local URL: ${chalk.bold.underline(`http://127.0.0.1:${port}`)}`);
+        logger.success(`Local URL: http://127.0.0.1:${port}`);
         for (const ip of getLanAddresses()) {
-            printSuccess(`LAN URL:   ${chalk.bold.underline(`http://${ip}:${port}`)}`);
+            logger.success(`LAN URL:   http://${ip}:${port}`);
         }
     } else {
-        printSuccess(
-            `Web reader running at ${chalk.bold.underline(`http://${host}:${port}`)} ${chalk.dim('(Press Ctrl+C to stop)')}`,
-        );
+        logger.success(`Web reader running at http://${host}:${port} (Press Ctrl+C to stop)`);
     }
     if (pin) {
-        printInfo('PIN protection enabled.');
+        logger.info('PIN protection enabled.');
     }
 
     return {
@@ -904,6 +912,7 @@ export async function serveWebUi(params: {
     pin?: string;
     statePath?: string;
     useSavedLibraryDir?: boolean;
+    logger?: WebServerLogger;
 }): Promise<void> {
     const running = await startWebServer(params);
 

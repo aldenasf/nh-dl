@@ -1,9 +1,9 @@
 {
-    "extends": "./tsconfig.json",
+    "extends": "./tsconfig.base.json",
     "compilerOptions": {
-        "outDir": ".test-dist",
-        "rootDir": "."
+        "noEmit": true,
+        "declaration": false
     },
-    "include": ["bin/**/*.ts", "src/**/*.ts", "tests/**/*.ts"],
-    "exclude": ["node_modules", "dist", ".test-dist"]
+    "include": ["packages/nh-dl/src/**/*.ts", "tests/**/*.ts"],
+    "exclude": ["node_modules", "packages/*/node_modules", "packages/*/dist", ".test-dist"]
 }

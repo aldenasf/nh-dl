@@ -2,13 +2,20 @@
     "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
     "files": {
         "includes": [
-            "bin/**/*.ts",
-            "src/**/*.ts",
-            "!src/web/static",
+            "packages/core/src/**/*.ts",
+            "packages/nh-dl/bin/**/*.ts",
+            "packages/nh-dl/src/**/*.ts",
+            "!packages/nh-dl/src/web/static",
+            "packages/nh-dl/scripts/**/*.mjs",
+            "packages/core/package.json",
+            "packages/core/tsconfig.json",
+            "packages/nh-dl/package.json",
+            "packages/nh-dl/tsconfig.json",
             "tests/**/*.ts",
             "scripts/**/*.mjs",
             "package.json",
             "tsconfig.json",
+            "tsconfig.base.json",
             "tsconfig.test.json",
             "biome.json"
         ]

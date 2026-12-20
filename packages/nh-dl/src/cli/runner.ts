@@ -1,21 +1,35 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {
+    DEFAULT_WASM_PDF_WARNING,
+    downloadGallery,
+    exportFavoritesToFile,
+    getUserConfigPath,
+    isAbortError,
+    isFastPdfAvailable,
+    NHentaiClient,
+    parseCodesSources,
+    parseCodesText,
+    saveState,
+    saveUserConfig,
+    scanCompletedIds,
+    setupFastPdf,
+} from '@nh-dl/core';
 import chalk from 'chalk';
-import { exportFavoritesToFile, isAbortError, NHentaiClient } from './api.js';
-import { getArgs, parseCodesSources, parseCodesText } from './cli.js';
-import { downloadGallery } from './downloader.js';
-import { BackToMenuError, promptSetupInteractive, runInteractiveSession } from './interactive.js';
-import { DEFAULT_WASM_PDF_WARNING, isFastPdfAvailable, setupFastPdf } from './pdf.js';
-import { getUserConfigPath, saveState, saveUserConfig } from './state.js';
-import { scanCompletedIds } from './storage.js';
-import type { CliConfig } from './types.js';
+import {
+    type RunningWebServer,
+    serveWebUi,
+    startWebServer,
+    type WebServerLogger,
+} from '../web/server.js';
+import { promptSetupInteractive } from './interactive.js';
+import type { CliConfig, DownloadJob, DownloadRuntimeOptions } from './types.js';
 import {
     AttachableProgress,
     BatchLogBuffer,
     type ProgressSink,
     printBanner,
     printBatchSummary,
-    printError,
     printInfo,
     printRule,
     printSuccess,
@@ -23,7 +37,14 @@ import {
     ResizeAwareProgress,
     SpinnerStatus,
 } from './ui.js';
-import { type RunningWebServer, serveWebUi, startWebServer } from './web/server.js';
+
+export type { DownloadJob, DownloadRuntimeOptions } from './types.js';
+
+export const cliWebLogger: WebServerLogger = {
+    info: (msg) => printInfo(msg),
+    warn: (msg) => printWarning(msg),
+    success: (msg) => printSuccess(msg),
+};
 
 async function warnIfWasmPdf(config: CliConfig): Promise<void> {
     if (config.interactive) return;
@@ -32,25 +53,6 @@ async function warnIfWasmPdf(config: CliConfig): Promise<void> {
     if (config.pdfEngine === 'wasm' || !(await isFastPdfAvailable())) {
         printWarning(DEFAULT_WASM_PDF_WARNING);
     }
-}
-
-export interface DownloadRuntimeOptions {
-    client?: NHentaiClient;
-    progress?: ProgressSink;
-    signal?: AbortSignal;
-    getWebServer?: () => RunningWebServer | null;
-    manageWebServer?: boolean;
-    manageSigInt?: boolean;
-    rescanIntervalMs?: number;
-    suppressSummary?: boolean | (() => boolean);
-    onProgressUpdate?: (stats: {
-        done: number;
-        total: number;
-        succeeded: number;
-        skipped: number;
-        failed: number[];
-        notAttempted: number[];
-    }) => void;
 }
 
 function createLibraryRescanCoalescer(
@@ -189,6 +191,7 @@ export async function downloadCodesList(
             expose: config.expose,
             pin: config.pin,
             useSavedLibraryDir: false,
+            logger: cliWebLogger,
         });
     }
     const resolveWebServer = (): RunningWebServer | null =>
@@ -282,7 +285,11 @@ export async function downloadCodesList(
                     flat,
                     pdfEngine: config.pdfEngine,
                     client: apiClient,
-                    progress: progress as ResizeAwareProgress,
+                    progress,
+                    formatLabel: (id, shortTitle) =>
+                        shortTitle
+                            ? `${chalk.cyan(`[${id}]`)} ${shortTitle}`
+                            : chalk.cyan(`[${id}]`),
                     signal,
                 });
 
@@ -411,7 +418,7 @@ async function createAuthenticatedUser(
     }
 }
 
-async function handleExportFavorites(config: CliConfig): Promise<void> {
+export async function handleExportFavorites(config: CliConfig): Promise<void> {
     const { client } = await createAuthenticatedUser(config);
     const allIds: number[] = [];
     const spinner = new SpinnerStatus('Fetching favorite galleries...');
@@ -556,6 +563,7 @@ export async function runApp(config: CliConfig): Promise<void> {
             expose: config.expose,
             pin: config.pin,
             useSavedLibraryDir: !config.outputExplicit,
+            logger: cliWebLogger,
         });
         return;
     }
@@ -582,22 +590,6 @@ export async function runApp(config: CliConfig): Promise<void> {
     await persistDownloadState(config, true);
 
     await downloadCodesList(codes, config);
-}
-
-export interface DownloadJob {
-    config: CliConfig;
-    progress: AttachableProgress;
-    abortController: AbortController;
-    phase: 'fetching' | 'downloading' | 'finished';
-    done: number;
-    total: number;
-    succeeded: number;
-    skipped: number;
-    failed: number[];
-    notAttempted: number[];
-    interrupted: boolean;
-    errorMessage?: string;
-    promise: Promise<void>;
 }
 
 export function startDownloadJob(
@@ -749,38 +741,4 @@ export function startDownloadJob(
 
     job.promise = run();
     return job;
-}
-
-export async function main(): Promise<void> {
-    try {
-        let initialConfig: CliConfig | undefined;
-        try {
-            initialConfig = await getArgs();
-        } catch (err) {
-            if (err instanceof BackToMenuError) {
-                await runInteractiveSession({
-                    startDownloadJob,
-                    runExportFavorites: handleExportFavorites,
-                });
-                return;
-            }
-            throw err;
-        }
-
-        if (initialConfig.interactive) {
-            await runInteractiveSession(
-                {
-                    startDownloadJob,
-                    runExportFavorites: handleExportFavorites,
-                },
-                initialConfig,
-            );
-            return;
-        }
-
-        await runApp(initialConfig);
-    } catch (err) {
-        printError((err as Error).message || String(err));
-        process.exit(1);
-    }
 }

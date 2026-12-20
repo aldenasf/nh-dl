@@ -14,28 +14,45 @@ import type {
     SelectOptions,
     TextOptions,
 } from '@clack/prompts';
-import { encode as encodePng } from 'fast-png';
-import { unzipSync } from 'fflate';
 import {
+    buildCbzFromImages,
+    buildPdfFromImages,
+    type CliState,
+    ConcurrencyLimiter,
     calculateBackoffMs,
-    isAbortError,
-    NHentaiClient,
-    NotFoundError,
-    parseRetryAfterMs,
-    UnauthorizedError,
-} from '../src/api.js';
-import { buildCbzFromImages } from '../src/cbz.js';
-import { getArgs, parseCodes, parseCodesSources, parseCodesText } from '../src/cli.js';
-import {
     clearDohCache,
+    downloadFile,
+    downloadGallery,
+    getFolderName,
+    getPageImages,
+    getPageImagesSync,
     type HttpRequestFn,
     httpsDownloadToFile,
     httpsGetBuffer,
+    isAbortError,
     isNhentaiHost,
+    loadState,
+    loadUserConfig,
+    NHentaiClient,
+    NotFoundError,
+    parseCodes,
+    parseCodesSources,
+    parseCodesText,
+    parseRetryAfterMs,
+    resetPdfEngineCache,
+    resolveCredentials,
     resolveDoh,
+    resolvePdfEngine,
+    sanitizeFilename,
+    saveState,
+    saveUserConfig,
+    scanCompletedIds,
     setDohCacheEntry,
-} from '../src/dns.js';
-import { ConcurrencyLimiter, downloadFile, downloadGallery } from '../src/downloader.js';
+    UnauthorizedError,
+} from '@nh-dl/core';
+import { encode as encodePng } from 'fast-png';
+import { unzipSync } from 'fflate';
+import { getArgs } from '../packages/nh-dl/src/cli/args.js';
 import {
     formatSummaryCard,
     type InteractiveSession,
@@ -44,24 +61,9 @@ import {
     promptWebReaderOptions,
     runInteractiveSession,
     watchServeView,
-} from '../src/interactive.js';
-import { type DownloadJob, downloadCodesList, mergeFailedCodes } from '../src/main.js';
-import { buildPdfFromImages, resetPdfEngineCache, resolvePdfEngine } from '../src/pdf.js';
-import {
-    loadState,
-    loadUserConfig,
-    resolveCredentials,
-    saveState,
-    saveUserConfig,
-} from '../src/state.js';
-import {
-    getFolderName,
-    getPageImages,
-    getPageImagesSync,
-    sanitizeFilename,
-    scanCompletedIds,
-} from '../src/storage.js';
-import type { CliState } from '../src/types.js';
+} from '../packages/nh-dl/src/cli/interactive.js';
+import { downloadCodesList, mergeFailedCodes } from '../packages/nh-dl/src/cli/runner.js';
+import type { DownloadJob } from '../packages/nh-dl/src/cli/types.js';
 import {
     AttachableProgress,
     BatchLogBuffer,
@@ -70,8 +72,8 @@ import {
     ResizeAwareProgress,
     SpinnerStatus,
     TerminalKeyListener,
-} from '../src/ui.js';
-import { DEFAULT_WEB_PORT } from '../src/web/server.js';
+} from '../packages/nh-dl/src/cli/ui.js';
+import { DEFAULT_WEB_PORT } from '../packages/nh-dl/src/web/server.js';
 
 // Valid 1x1 transparent lossless WebP (26 bytes)
 const TINY_WEBP = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');

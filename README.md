@@ -274,10 +274,16 @@ The web reader search bar supports space-separated terms, `-` negation, autocomp
 
 ## Development
 
+This repository is a pnpm workspace monorepo with two packages:
+
+- `packages/core` (`@nh-dl/core`) — headless nhentai API client, DoH downloader, storage helpers, and PDF/CBZ exporters (`"."` and `"./exporters"`).
+- `packages/nh-dl` (`nh-dl`) — CLI and local offline web reader depending on `@nh-dl/core` via `workspace:*`.
+
 ```bash
 pnpm install
-pnpm run lint
+pnpm run check
 pnpm run format
+pnpm run typecheck
 pnpm run build
 pnpm test
 ```

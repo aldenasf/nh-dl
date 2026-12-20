@@ -1,0 +1,60 @@
+{
+    "name": "@nh-dl/core",
+    "version": "1.0.1",
+    "description": "Headless nhentai API client, DoH downloader, storage, and PDF/CBZ exporters",
+    "type": "module",
+    "sideEffects": false,
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js"
+        },
+        "./exporters": {
+            "types": "./dist/exporters.d.ts",
+            "import": "./dist/exporters.js"
+        }
+    },
+    "files": [
+        "dist/",
+        "README.md"
+    ],
+    "engines": {
+        "node": ">=20.12.0"
+    },
+    "keywords": [
+        "nhentai",
+        "nhentai-api",
+        "nhentai-downloader",
+        "nhentai-pdf",
+        "cbz",
+        "pdf",
+        "doh"
+    ],
+    "author": "aldenasf",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/aldenasf/nh-dl.git",
+        "directory": "packages/core"
+    },
+    "bugs": {
+        "url": "https://github.com/aldenasf/nh-dl/issues"
+    },
+    "homepage": "https://github.com/aldenasf/nh-dl#readme",
+    "scripts": {
+        "build": "tsc -p tsconfig.json",
+        "typecheck": "tsc -p tsconfig.json --noEmit"
+    },
+    "dependencies": {
+        "@jsquash/webp": "^1.5.0",
+        "fast-png": "^8.0.0",
+        "fflate": "^0.8.3",
+        "pdf-lib": "^1.17.1"
+    },
+    "devDependencies": {
+        "@types/node": "^22.15.0",
+        "typescript": "^5.9.3"
+    }
+}

@@ -7,25 +7,43 @@ import type {
     TextOptions,
 } from '@clack/prompts';
 import * as clack from '@clack/prompts';
-import chalk from 'chalk';
-import { parseCodes } from './cli.js';
-import type { DownloadJob } from './main.js';
-import { DEFAULT_WASM_PDF_WARNING, isFastPdfAvailable, setupFastPdf } from './pdf.js';
 import {
+    type CliState,
+    DEFAULT_WASM_PDF_WARNING,
+    type FolderNamingScheme,
     getUserConfigPath,
+    isFastPdfAvailable,
     loadState,
     loadUserConfig,
+    type OutputFormat,
+    parseCodes,
     resolveCredentials,
+    type SearchSort,
     saveUserConfig,
-} from './state.js';
-import type { CliConfig, CliState, FolderNamingScheme, OutputFormat, SearchSort } from './types.js';
-import { type KeypressInputStream, printInfo, printWarning, TerminalKeyListener } from './ui.js';
+    setupFastPdf,
+} from '@nh-dl/core';
+import chalk from 'chalk';
 import {
     DEFAULT_WEB_PORT,
     getLanAddresses,
     type RunningWebServer,
     startWebServer,
-} from './web/server.js';
+    type WebServerLogger,
+} from '../web/server.js';
+import type { CliConfig, DownloadJob } from './types.js';
+import {
+    type KeypressInputStream,
+    printInfo,
+    printSuccess,
+    printWarning,
+    TerminalKeyListener,
+} from './ui.js';
+
+const cliWebLogger: WebServerLogger = {
+    info: (msg) => printInfo(msg),
+    warn: (msg) => printWarning(msg),
+    success: (msg) => printSuccess(msg),
+};
 
 const ACCENT = chalk.hex('#ed2553');
 const BADGE = chalk.bgHex('#ed2553').white.bold(' nh-dl ');
@@ -581,6 +599,7 @@ async function ensureWebServer(
         expose: opts.expose ?? session.webConfig.expose,
         pin: opts.pin ?? session.webConfig.pin,
         useSavedLibraryDir: opts.useSavedLibraryDir ?? false,
+        logger: cliWebLogger,
     });
     session.webServer = server;
     session.webConfig = {

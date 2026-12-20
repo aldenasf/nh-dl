@@ -1,6 +1,5 @@
 import fsSync from 'node:fs';
 import path from 'node:path';
-import { unzipSync } from 'fflate';
 import {
     compareFilenames,
     extractIdFromName,
@@ -8,7 +7,8 @@ import {
     getPageImagesSync,
     getPdfPath,
     IMAGE_EXTS,
-} from '../storage.js';
+} from '@nh-dl/core';
+import { unzipSync } from 'fflate';
 
 const SAFE_KEY_RE = /[^A-Za-z0-9._-]+/g;
 const PREFIX_ID_RE = /^\[\d+\]\s*/;

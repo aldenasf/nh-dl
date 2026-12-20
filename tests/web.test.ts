@@ -5,12 +5,16 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
+import { buildCbzFromImages } from '@nh-dl/core';
 import { encode as encodePng } from 'fast-png';
 import { PDFDocument } from 'pdf-lib';
-import { buildCbzFromImages } from '../src/cbz.js';
-import { LibraryIndex } from '../src/web/library.js';
-import { createWebServer, isLoopbackAddress, timingSafeMatch } from '../src/web/server.js';
-import { loadWebState, updateWebState } from '../src/web/state.js';
+import { LibraryIndex } from '../packages/nh-dl/src/web/library.js';
+import {
+    createWebServer,
+    isLoopbackAddress,
+    timingSafeMatch,
+} from '../packages/nh-dl/src/web/server.js';
+import { loadWebState, updateWebState } from '../packages/nh-dl/src/web/state.js';
 
 const tempDirs: string[] = [];
 const activeServers: http.Server[] = [];

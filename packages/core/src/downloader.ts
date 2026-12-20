@@ -1,7 +1,6 @@
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import chalk from 'chalk';
 import { isAbortError, type NHentaiClient, NotFoundError, sleepWithSignal } from './api.js';
 import { buildCbzFromImages } from './cbz.js';
 import { httpsDownloadToFile } from './dns.js';
@@ -19,12 +18,13 @@ import {
 import type {
     FolderNamingScheme,
     GalleryInfoJson,
+    GalleryProgressEvent,
+    GalleryProgressReporter,
     NormalizedGallery,
     NormalizedImage,
     OutputFormat,
     PdfEngineChoice,
 } from './types.js';
-import type { ResizeAwareProgress } from './ui.js';
 
 export const MEDIA_TYPE_EXT: Record<string, string> = {
     j: '.jpg',
@@ -315,7 +315,9 @@ async function downloadGalleryPages(params: {
     coverDest?: string;
     coverExt: string;
     title: string;
-    progress?: ResizeAwareProgress;
+    progress?: GalleryProgressReporter;
+    formatLabel?: (galleryId: number, shortTitle: string) => string;
+    onProgress?: (event: GalleryProgressEvent) => void;
     downloader?: DownloadFileFn;
     signal?: AbortSignal;
 }): Promise<{ ok: boolean; successPages: number }> {
@@ -329,6 +331,8 @@ async function downloadGalleryPages(params: {
         coverExt,
         title,
         progress,
+        formatLabel,
+        onProgress,
         downloader,
         signal,
     } = params;
@@ -354,15 +358,24 @@ async function downloadGalleryPages(params: {
     }
 
     const shortTitle = title ? truncateTitle(title) : '';
-    const desc = shortTitle
-        ? `${chalk.cyan(`[${galleryId}]`)} ${shortTitle}`
-        : chalk.cyan(`[${galleryId}]`);
+    const defaultLabel = shortTitle ? `[${galleryId}] ${shortTitle}` : `[${galleryId}]`;
+    const desc = formatLabel ? formatLabel(galleryId, shortTitle) : defaultLabel;
 
     let doneCount = 0;
     let totalBytes = 0;
     const startedAt = Date.now();
 
     progress?.setGalleryProgress(desc, 0, totalPages, '0.0 MB/s');
+    onProgress?.({
+        galleryId,
+        title: shortTitle,
+        label: desc,
+        done: 0,
+        total: totalPages,
+        bytes: 0,
+        speedBytesPerSec: 0,
+        speedLabel: '0.0 MB/s',
+    });
 
     const pagePromises = gallery.pages.map(async (page, idx) => {
         const pageNum = idx + 1;
@@ -386,8 +399,20 @@ async function downloadGalleryPages(params: {
         doneCount += 1;
         if (res.ok) totalBytes += res.bytes;
         const elapsedSec = Math.max(0.001, (Date.now() - startedAt) / 1000);
-        const mbRate = totalBytes / (1024 * 1024) / elapsedSec;
-        progress?.setGalleryProgress(desc, doneCount, totalPages, `${mbRate.toFixed(1)} MB/s`);
+        const speedBytesPerSec = totalBytes / elapsedSec;
+        const mbRate = speedBytesPerSec / (1024 * 1024);
+        const speedLabel = `${mbRate.toFixed(1)} MB/s`;
+        progress?.setGalleryProgress(desc, doneCount, totalPages, speedLabel);
+        onProgress?.({
+            galleryId,
+            title: shortTitle,
+            label: desc,
+            done: doneCount,
+            total: totalPages,
+            bytes: totalBytes,
+            speedBytesPerSec,
+            speedLabel,
+        });
         return res.ok;
     });
 
@@ -422,7 +447,9 @@ export interface DownloadGalleryOptions {
     flat?: boolean;
     pdfEngine?: PdfEngineChoice;
     client: NHentaiClient;
-    progress?: ResizeAwareProgress;
+    progress?: GalleryProgressReporter;
+    formatLabel?: (galleryId: number, shortTitle: string) => string;
+    onProgress?: (event: GalleryProgressEvent) => void;
     downloader?: DownloadFileFn;
     signal?: AbortSignal;
 }
@@ -441,6 +468,8 @@ export async function downloadGallery(
         pdfEngine = 'auto',
         client,
         progress,
+        formatLabel,
+        onProgress,
         downloader,
         signal,
     } = options;
@@ -497,6 +526,8 @@ export async function downloadGallery(
                     coverExt,
                     title,
                     progress,
+                    formatLabel,
+                    onProgress,
                     downloader,
                     signal,
                 });
@@ -556,6 +587,8 @@ export async function downloadGallery(
                 coverExt,
                 title,
                 progress,
+                formatLabel,
+                onProgress,
                 downloader,
                 signal,
             });

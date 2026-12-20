@@ -25,19 +25,26 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           cache: 'pnpm'
 
-      - name: Verify tag matches package.json
+      - name: Verify tag matches workspace package versions
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
-            echo "Tag ($TAG_VERSION) does not match package.json ($PKG_VERSION)"
+          CORE_VERSION="$(node -p "require('./packages/core/package.json').version")"
+          CLI_VERSION="$(node -p "require('./packages/nh-dl/package.json').version")"
+          if [ "$TAG_VERSION" != "$CORE_VERSION" ] || [ "$TAG_VERSION" != "$CLI_VERSION" ]; then
+            echo "Tag ($TAG_VERSION) does not match packages/core ($CORE_VERSION) and packages/nh-dl ($CLI_VERSION)"
             exit 1
           fi
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Publish to npm
-        run: npm publish --access public --provenance
+      - name: Verify check, typecheck, and tests
+        run: pnpm run check && pnpm run typecheck && pnpm test
+
+      - name: Publish @nh-dl/core to npm
+        run: pnpm --filter @nh-dl/core publish --access public --provenance --no-git-checks
+
+      - name: Publish nh-dl to npm
+        run: pnpm --filter nh-dl publish --access public --provenance --no-git-checks
 
       - name: Create GitHub Release
         run: gh release create "${GITHUB_REF_NAME}" --generate-notes
