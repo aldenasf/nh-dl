@@ -17,6 +17,7 @@ import { Command, type Help } from 'commander';
 import dotenv from 'dotenv';
 import { DEFAULT_WEB_PORT } from '../web/server.js';
 import { promptInteractive } from './interactive.js';
+import { MAX_CONCURRENCY, parseStrictInt } from './parse.js';
 import type { CliConfig } from './types.js';
 
 export { parseCodes, parseCodesSources, parseCodesText, parseCodeToken } from '@nh-dl/core';
@@ -166,8 +167,9 @@ function addWebOptions(cmd: Command, includeServeFlag: boolean): Command {
 }
 
 function parsePort(rawPort?: string): number {
-    const port = rawPort !== undefined ? Number.parseInt(rawPort, 10) : DEFAULT_WEB_PORT;
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    if (rawPort === undefined) return DEFAULT_WEB_PORT;
+    const port = parseStrictInt(rawPort);
+    if (port === undefined || port < 1 || port > 65535) {
         throw new Error('Port must be between 1 and 65535.');
     }
     return port;
@@ -214,9 +216,9 @@ function resolveDownloadBase(
     }
 
     const concurrency =
-        opts.concurrency !== undefined ? Number.parseInt(opts.concurrency, 10) : base.concurrency;
-    if (!Number.isInteger(concurrency) || concurrency <= 0) {
-        throw new Error('Concurrency (-j) must be a positive integer.');
+        opts.concurrency !== undefined ? parseStrictInt(opts.concurrency) : base.concurrency;
+    if (concurrency === undefined || concurrency <= 0 || concurrency > MAX_CONCURRENCY) {
+        throw new Error(`Concurrency (-j) must be a whole number from 1 to ${MAX_CONCURRENCY}.`);
     }
 
     const creds = resolveCredentials({ token: opts.token, apiKey: opts.apiKey }, userConfigPath);
@@ -362,9 +364,8 @@ export async function getArgs(
                     `Invalid --sort "${searchSort}". Choose date, popular, popular-today, or popular-week.`,
                 );
             }
-            const searchLimit =
-                opts.limit !== undefined ? Number.parseInt(opts.limit, 10) : undefined;
-            if (searchLimit !== undefined && (!Number.isInteger(searchLimit) || searchLimit <= 0)) {
+            const searchLimit = opts.limit !== undefined ? parseStrictInt(opts.limit) : undefined;
+            if (opts.limit !== undefined && (searchLimit === undefined || searchLimit <= 0)) {
                 throw new Error('Limit (--limit) must be a positive integer.');
             }
 

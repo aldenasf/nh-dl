@@ -2,6 +2,31 @@
 
 Known bugs, limitations, and planned improvements for `nh-dl`.
 
+## CLI
+
+- [x] **Validate numeric CLI and prompt inputs strictly (`src/cli/args.ts`, `src/cli/interactive.ts`)**
+  - Port, concurrency, and search limit are validated with `Number()` but stored with `Number.parseInt()`. So `1e3` passes the port check and becomes port 1, `1e1` becomes concurrency 1, and `1e2` becomes limit 1. The flags also accept trailing garbage silently: `--port 8080abc`, `--limit 10abc`, and `-j 5abc`. Use one strict parser (digits only, then `Number`) for both flags and prompts, and reject anything else. Add an upper bound for `-j`.
+- [ ] **Cancelling the first interactive menu reopens a menu (`src/main.ts`, `src/cli/args.ts`)**
+  - When `nh-dl` runs with no arguments, Ctrl+C at "Select mode" throws `BackToMenuError`. Commander propagates it, and `main()` catches it and starts `runInteractiveSession`, so a second menu appears. At the top level, cancel should exit.
+- [ ] **Record not-attempted codes after an abort (`src/cli/runner.ts`, `mergeFailedCodes`)**
+  - Codes that never started are counted as "not attempted" in the summary but are not written to `failed_codes.txt`. Rerunning a `search` or `favorites` command may not return the same set, so those codes can be lost. Also, when a run has no new failures, stale entries stay in the file while the summary omits it. Merge `notAttempted` into the retry list and report the file whenever it contains entries.
+- [ ] **Stop passing secrets as command-line flags (`src/cli/args.ts`)**
+  - `--token`, `--api-key`, and `--pin` appear in shell history and in the process list. Prefer environment variables, and warn or document the risk when these flags are used.
+- [ ] **Finish `setup-fast-pdf` alias detection (`src/cli/args.ts`)**
+  - Reopens the earlier item. `cmd.name() === 'setup-fast-pdf'` is always false, because commander reports the primary name `setup`. The `argv` fallback still scans every argument, not just the command. Detect the alias from the parsed command, and remove the dead branch.
+- [ ] **Verify cleanup on a second Ctrl+C (`src/cli/runner.ts`, `src/cli/interactive.ts`)**
+  - A second Ctrl+C calls `process.exit(130)` immediately, and the "Cleaned up in-flight temporary files" message assumes cleanup runs. Confirm in `@nh-dl/core` that temp files are removed, or defer the exit until cleanup finishes.
+- [ ] **Share one download path for favorites and search (`src/cli/runner.ts`)**
+  - `handleDownloadFavorites` and `handleDownloadSearch` duplicate the logic in `startDownloadJob`, and the two paths already differ slightly. Route both through one implementation.
+- [ ] **Remove dead code in the CLI (`src/cli/ui.ts`, `src/cli/runner.ts`)**
+  - `ResizeAwareProgress` accepts a `_logBuffer` argument it never uses. `keepWebOpen` is set but only read in `finally`.
+- [ ] **Stop `TerminalKeyListener` from dropping the next key after Esc (`src/cli/ui.ts`)**
+  - A lone Esc starts a 50 ms timer, and any key that arrives during that window is discarded. Process the next key normally, and treat an Esc that is not followed by a sequence as a plain Esc.
+- [ ] **Exit non-zero when the codes file is empty (`src/cli/runner.ts`)**
+  - An empty input prints "No codes found in input." and exits with code 0, so scripts cannot detect the failure. Exit with a non-zero code.
+- [ ] **Expose `pdfEngine` in interactive mode (`src/cli/interactive.ts`)**
+  - `--pdf-engine` is available on the command line, but interactive configs never set `pdfEngine`, so it always falls back to `auto`. Add the option to the download and favorites prompts, or document why it is omitted.
+
 ## Bugs
 
 - [x] **Pass `--pin` / `--auth` through on `favorites` command (`src/cli.ts`)**

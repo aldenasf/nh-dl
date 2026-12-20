@@ -38,6 +38,7 @@ import {
     printWarning,
     TerminalKeyListener,
 } from './ui.js';
+import { MAX_CONCURRENCY, parseStrictInt } from './parse.js';
 
 const cliWebLogger: WebServerLogger = {
     info: (msg) => printInfo(msg),
@@ -130,8 +131,8 @@ export async function promptWebEndpointOptions(
             defaultValue: String(defaultPort),
             placeholder: String(defaultPort),
             validate: (value) => {
-                const n = Number((value ?? '').trim() || defaultPort);
-                if (!Number.isInteger(n) || n < 1 || n > 65535) {
+                const n = parseStrictInt((value ?? '').trim() || String(defaultPort));
+                if (n === undefined || n < 1 || n > 65535) {
                     return 'Enter a port between 1 and 65535';
                 }
                 return undefined;
@@ -155,7 +156,7 @@ export async function promptWebEndpointOptions(
     }
 
     return {
-        port: Number.parseInt(portStr || String(defaultPort), 10),
+        port: parseStrictInt(portStr || String(defaultPort)) ?? defaultPort,
         expose,
         pin,
     };
@@ -279,10 +280,9 @@ async function promptDownloadTargetOptions(
             defaultValue: String(state.concurrency),
             placeholder: String(state.concurrency),
             validate: (value) => {
-                const trimmed = (value ?? '').trim();
-                const n = Number(trimmed || state.concurrency);
-                if (!Number.isInteger(n) || n <= 0) {
-                    return 'Enter a positive integer';
+                const n = parseStrictInt((value ?? '').trim() || String(state.concurrency));
+                if (n === undefined || n <= 0 || n > MAX_CONCURRENCY) {
+                    return `Enter a whole number from 1 to ${MAX_CONCURRENCY}`;
                 }
                 return undefined;
             },
@@ -294,7 +294,7 @@ async function promptDownloadTargetOptions(
         folderName,
         formats,
         flat,
-        concurrency: Number.parseInt(concStr || String(state.concurrency), 10),
+        concurrency: parseStrictInt(concStr || String(state.concurrency)) ?? state.concurrency,
     };
 }
 
@@ -1228,9 +1228,8 @@ async function promptInteractiveForMode(
                 placeholder: '25',
                 validate: (val) => {
                     const t = (val ?? '').trim();
-                    if (!t) return undefined;
-                    const n = Number(t);
-                    if (!Number.isInteger(n) || n <= 0) {
+                    const n = parseStrictInt(t);
+                    if (n === undefined || n <= 0) {
                         return 'Enter a positive integer';
                     }
                     return undefined;
@@ -1238,7 +1237,7 @@ async function promptInteractiveForMode(
             })
         ).trim();
         if (rawLimit) {
-            searchLimit = Number.parseInt(rawLimit, 10);
+            searchLimit = parseStrictInt(rawLimit);
         }
     } else {
         while (true) {
