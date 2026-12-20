@@ -39,6 +39,7 @@ import {
     printWarning,
     TerminalKeyListener,
 } from './ui.js';
+import { CLI_VERSION } from './version.js';
 
 const cliWebLogger: WebServerLogger = {
     info: (msg) => printInfo(msg),
@@ -504,7 +505,7 @@ export async function promptSetupInteractive(): Promise<void> {
 export async function promptInteractive(): Promise<CliConfig> {
     const state = loadState();
     const prompts = createDefaultPromptAdapter();
-    clack.intro(`${BADGE} ${chalk.dim('interactive')}`);
+    clack.intro(`${BADGE} ${chalk.dim(`v${CLI_VERSION}`)}`);
 
     type MenuChoice =
         | 'repeat_last'
@@ -888,7 +889,7 @@ export async function runInteractiveSession(
 
     while (true) {
         const currentState = loadState();
-        clack.intro(`${BADGE} ${chalk.dim('interactive')}`);
+        clack.intro(`${BADGE} ${chalk.dim(`v${CLI_VERSION}`)}`);
 
         if (session.lastCompletedNotice) {
             clack.log.info(session.lastCompletedNotice);

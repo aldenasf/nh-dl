@@ -1,6 +1,4 @@
-import fsSync from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
     DEFAULT_STATE,
     type FolderNamingScheme,
@@ -19,35 +17,11 @@ import { DEFAULT_WEB_PORT } from '../web/server.js';
 import { promptInteractive } from './interactive.js';
 import { MAX_CONCURRENCY, parseStrictInt } from './parse.js';
 import type { CliConfig } from './types.js';
+import { CLI_VERSION } from './version.js';
 
 export { parseCodes, parseCodesSources, parseCodesText, parseCodeToken } from '@nh-dl/core';
 
 dotenv.config({ quiet: true });
-function readCliVersion(): string {
-    let dir = path.dirname(fileURLToPath(import.meta.url));
-    for (let i = 0; i < 4; i += 1) {
-        const candidate = path.join(dir, 'package.json');
-        if (fsSync.existsSync(candidate)) {
-            try {
-                const pkg = JSON.parse(fsSync.readFileSync(candidate, 'utf8')) as {
-                    name?: string;
-                    version?: string;
-                };
-                if (pkg.name === 'nh-dl' && typeof pkg.version === 'string' && pkg.version) {
-                    return pkg.version;
-                }
-            } catch {
-                // Continue searching parent directories
-            }
-        }
-        const parent = path.dirname(dir);
-        if (parent === dir) break;
-        dir = parent;
-    }
-    return '0.0.0';
-}
-
-const CLI_VERSION = readCliVersion();
 
 function formatCliHelp(cmd: Command, helper: Help, rootName = 'nh-dl'): string {
     const isRoot = !cmd.parent;
