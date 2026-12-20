@@ -30,6 +30,7 @@ import {
     startWebServer,
     type WebServerLogger,
 } from '../web/server.js';
+import { MAX_CONCURRENCY, parseStrictInt } from './parse.js';
 import type { CliConfig, DownloadJob } from './types.js';
 import {
     type KeypressInputStream,
@@ -38,7 +39,6 @@ import {
     printWarning,
     TerminalKeyListener,
 } from './ui.js';
-import { MAX_CONCURRENCY, parseStrictInt } from './parse.js';
 
 const cliWebLogger: WebServerLogger = {
     info: (msg) => printInfo(msg),
